@@ -8,8 +8,6 @@ use json
 use mcp.link
 use mcp.protocol
 
-const severities = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"]
-
 ## One call as a handler sees it. `name` is the tool or prompt name, or the
 ## resource URI. Everything here came from the peer and is untrusted.
 export type Call = {
@@ -304,15 +302,23 @@ export enum Level: Str {
     Emergency = "emergency",
 }
 
-pure severity(name: Str) -> Int {
-  for i in range(severities.len()) { return i when severities[i] == name }
-  severities.len()
+pure severity(level: Level) -> Int {
+  match level {
+    Debug => 0
+    Info => 1
+    Notice => 2
+    Warning => 3
+    Failure => 4
+    Critical => 5
+    Alert => 6
+    Emergency => 7
+  }
 }
 
 ## Send a log message when the caller asked for this severity.
 export proc log(call: Call, level: Level, data: Any) -> Result[Unit, Error] {
-  let wanted = protocol.field(call.meta, protocol.log_key).require(Str) ?? { |_| return Ok(()) }
-  return Ok(()) when severity(f"{level}") < severity(wanted)
+  let wanted = protocol.field(call.meta, protocol.log_key).require(Level) ?? { |_| return Ok(()) }
+  return Ok(()) when severity(level) < severity(wanted)
   link.send(call.link, protocol.notification("notifications/message", {level, data}))
 }
 

@@ -54,5 +54,5 @@ if args.len() > 1 {
   eprint --flush f"http://127.0.0.1:{listener.port}/mcp"
   http.serve(server, listener, jobs: 4)
 } else {
-  stdio.serve(server, jobs: 4)
+  stdio.serve(server, jobs: 4, waiting: 16)
 }

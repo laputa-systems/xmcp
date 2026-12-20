@@ -26,6 +26,7 @@ proc main(revision: Str, directory: Path) {
   let sources = [@contents, @modules, @examples]
   directory.mkdir()
   let packed = directory / "xmcp.tar.xz"
+  let part = directory / ".xmcp.tar.xz.part"
   tempdir staging {
     for source in sources {
       let target = staging / "xmcp" / source
@@ -38,7 +39,9 @@ proc main(revision: Str, directory: Path) {
     let stamped = text.replace("const source = \"unreleased\"", with: f"const source = \"{revision}\"")
     return Err(error.failure("xmcp.xsh has no revision to stamp")) when stamped == text
     program.write(stamped)
-    archive.create(packed, staging, [fp"xmcp/{source}" for source in sources], .Tar)
+    archive.create(staging / "xmcp.tar.xz", staging, [fp"xmcp/{source}" for source in sources], .Tar)
+    (staging / "xmcp.tar.xz").copy(to: part)
   }?
-  fp"{directory}/SHA256SUMS".write(f"{hash.sha256(packed)?.hex()}  xmcp.tar.xz\n")
+  part.rename(to: packed, overwrite: true)
+  fp"{directory}/SHA256SUMS".write_atomic(f"{hash.sha256(packed)?.hex()}  xmcp.tar.xz\n")
 }

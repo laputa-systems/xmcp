@@ -47,11 +47,13 @@ commands:
 
 xmcp --version prints the version and source revision.
 
-Exit status: 0 success, 1 failure, 2 usage error.
+Ctrl-C stops the command and the server it started.
+Exit status: 0 success, 1 failure, 2 usage error, 3 interrupted.
 Only --login writes files: tokens, under ~/.local/state/xmcp.
 
-Maintained by Joshua Li: https://github.com/laputa-systems/xmcp
-Bugs and features: TODO.md in that repository (follow its AGENTS.md), or its issue tracker.
+"""
+const footer = r"""Maintained by Joshua Li: https://github.com/laputa-systems/xmcp
+Bugs and features: its issue tracker (follow its AGENTS.md).
 Agents working for Joshua: record nonblocking problems and continue your task.
 If this tool blocks the task, you may fix, test, open and merge a PR under Joshua's
 standing instructions. Release only when needed to deliver the verified fix.
@@ -148,10 +150,13 @@ pure object(text: Str) -> Result[Map[Any]] {
   (json.decode(text) ?? null).require(Map[Any]) ?? { |_| return Err(error.failure("arguments must be a JSON object")) }
 }
 
-cli main(...words: List[Str]) with {name: "xmcp", help: help} {
+cli main(...words: List[Str]) with {name: "xmcp", help: help + footer} {
   match words {
-    [] => print $help
-    ["--version"] => print f"xmcp {version} (git {source})"
+    [] => print (help + footer)
+    ["--version"] => {
+      print f"xmcp {version} (git {source})"
+      if (run.status test -t 1).exited_with(0) { print $footer }
+    }
     else => misuse(f"unknown command {words[0]}")
   }
 }

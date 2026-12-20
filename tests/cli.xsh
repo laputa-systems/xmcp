@@ -20,6 +20,7 @@ test test_help_is_complete_and_usage_errors_exit_2 { |ctx|
     assert f"\n  {command} " in help.stdout and f"      xmcp {command} " in help.stdout
     let page = xmcp(ctx.xsh_bin, command, "--help")?
     assert page.status.exited_with(0)
+    assert "default: 60000ms" in page.stdout and "(default 60s)" in help.stdout
     for option in ["--timeout", "--revision", "--token-env", "--login"] {
       assert option in page.stdout and option in help.stdout
     }

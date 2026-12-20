@@ -21,9 +21,16 @@ const max_document = 1048576
 ## server finally redirected to. The flow reads the code from that address.
 export type Visitor = proc(address: Str) [fs, net, process, env, time, error, io] -> Result[Str, Error]
 
-## A client identity one authorization server issued. `method` is the token
-## endpoint authentication method, or null to follow the server's metadata.
-export type Identity = {issuer: Str, client_id: Str, secret: Str? = null, method: Str? = null}
+## How a client proves itself at the token endpoint.
+export enum Proof: Str {
+    Public = "none",
+    Posted = "client_secret_post",
+    Basic = "client_secret_basic",
+}
+
+## A client identity one authorization server issued. Without a `method` the
+## server's metadata decides.
+export type Identity = {issuer: Str, client_id: Str, secret: Str? = null, method: Proof? = null}
 
 ## How to sign in. Build it with `login`.
 export type Login = {visit: Visitor, redirect_uri: Str, name: Str, clients: List[Identity], document: Str?}
@@ -228,7 +235,7 @@ proc identify(how: Login, at: Issuer, state: Path) -> Result[Identity] {
 
   if let document = how.document {
     if at.client_id_metadata_document_supported {
-      return Ok(Identity(issuer: at.issuer, client_id: document, method: "none"))
+      return Ok(Identity(issuer: at.issuer, client_id: document, method: Public))
     }
   }
 
@@ -256,7 +263,7 @@ proc identify(how: Login, at: Issuer, state: Path) -> Result[Identity] {
   )?
   let secret = if "client_secret" in reply { reply.get("client_secret")?.require(Str)? } else { null }
   let method = if "token_endpoint_auth_method" in reply {
-    reply.get("token_endpoint_auth_method")?.require(Str)?
+    reply.get("token_endpoint_auth_method")?.require(Proof)?
   } else {
     null
   }
@@ -269,25 +276,24 @@ proc exchange(at: Issuer, client: Identity, resource: Str, scope: Str?, grant: M
   let offered = at.token_endpoint_auth_methods_supported
   let secret = client.secret ?? ""
   let method = client.method ?? (if secret == "" {
-    "none"
+    Public
   } else if offered.is_empty() or "client_secret_basic" in offered {
-    "client_secret_basic"
+    Basic
   } else {
-    "client_secret_post"
+    Posted
   })
   var members = grant.set("resource", resource)
   let headers: List[url.Header] = collect {
     match method {
-      "none" => members["client_id"] = client.client_id
-      "client_secret_post" => {
+      Public => members["client_id"] = client.client_id
+      Posted => {
         members["client_id"] = client.client_id
         members["client_secret"] = secret
       }
-      "client_secret_basic" => {
+      Basic => {
         let pair = f"{url.encode(client.client_id)}:{url.encode(secret)}"
         yield {name: "Authorization", value: "Basic " + bytes.from_text(pair).base64()}
       }
-      else => return Err(error.failure(f"token endpoint authentication {method} is not supported"))
     }
   }
 

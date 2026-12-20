@@ -89,6 +89,13 @@ test test_end_of_input_stops_running_calls_and_still_answers { |ctx|
   assert found.len() == 1 and "result" in found[0]
 }
 
+test test_calls_beyond_the_waiting_limit_are_refused { |ctx|
+  let calls = [asked(n, "tools/call", {name: "linger"})? for n in range(20)]
+  let found = replies(ctx.xsh_bin, ctx.temp_root, calls.join("\n") + "\n", script: "stubborn")?
+  let refused = [reply for reply in found if "error" in reply]
+  assert found.len() == 20 and refused.len() == 4
+}
+
 test test_a_call_canceled_in_the_queue_never_runs { |ctx|
   let calls = [asked(n, "tools/call", {name: "linger"})? for n in range(12)]
   let cancel = json.encode(protocol.notification("notifications/cancelled", {requestId: 11}))?

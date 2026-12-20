@@ -95,8 +95,9 @@ proc unwanted(marker: Path) -> Result[Bool] {
 }
 
 ## Serve until stdin closes and every accepted call has finished. At most
-## `jobs` calls run at once; the rest wait their turn.
-export proc serve(server: mcp.Server, jobs = 8, max_frame = 4194304) -> Result[Unit, Error] {
+## `jobs` calls run at once. `waiting` bounds those and the ones in the queue, and
+## calls beyond it are refused.
+export proc serve(server: mcp.Server, jobs = 8, waiting = 1024, max_frame = 4194304) -> Result[Unit, Error] {
   let registry = dispatch.prepare(server, random.secure_bytes(32)?)?
   tempdir markers {
     let settings = Settings(registry:, session: markers / "session", max_frame:)
@@ -142,6 +143,11 @@ export proc serve(server: mcp.Server, jobs = 8, max_frame = 4194304) -> Result[U
               running["follow"] = markers / "follow"
               listening += ["follow"]
               queue.push(Work(task: Follow, marker: markers / "follow", key: "follow"))
+              continue
+            }
+
+            if running.len() >= waiting {
+              link.send(output, protocol.failure(frame.id, protocol.internal_error, "Too many calls are waiting"))
               continue
             }
 

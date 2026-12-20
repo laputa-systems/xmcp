@@ -37,10 +37,11 @@ printf '%s\n' "$pins" | while read -r name version sha256 url; do
     [ "$kept" != "$sha256" ] || continue
   fi
   partial="$directory/.$name.$$"
+  trap 'rm -f "$partial"' EXIT
+  trap 'exit 1' INT TERM
   curl --fail --silent --show-error --location --retry 3 --max-time 600 --output "$partial" "$url"
   received=$(digest "$partial")
   if [ "$received" != "$sha256" ]; then
-    rm -f "$partial"
     echo "acquire: $url does not match its pinned SHA-256" >&2
     exit 1
   fi
