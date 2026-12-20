@@ -15,6 +15,7 @@ const contents = [
   p"docs/roadmap.md",
   p"dev/acquire",
   p"sources.lock.json",
+  p"xsht-config.ini",
   p"mcp.xsh",
   p"xmcp.xsh",
 ]
