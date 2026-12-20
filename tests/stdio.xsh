@@ -5,8 +5,8 @@ use fixtures.support
 use json
 use mcp.protocol
 
-proc replies(xsh: Path, state: Path, input: Str) -> Result[List[Map[Any]]] {
-  let command = support.everything(xsh, state)?
+proc replies(xsh: Path, state: Path, input: Str, script = "everything") -> Result[List[Map[Any]]] {
+  let command = support.command(xsh, script, [f"{state}"])?
   let output = run.capture --text --timeout=20s @command < bytes.from_text(input)
   var found = [json.decode(line)?.require(Map[Any])? for line in output.stdout.lines()]
   found
@@ -57,4 +57,32 @@ test test_oversized_frame_ends_the_session_with_an_error { |ctx|
   assert ! output.status.ok
   assert output.stdout == ""
   assert "exceeds" in output.stderr
+}
+
+test test_a_failing_handler_fails_only_its_own_call { |ctx|
+  (ctx.temp_root / "broken").write("")
+  let empty: Map[Any] = {}
+  let input = f"""{asked(1, "subscriptions/listen", {notifications: empty})?}
+{asked(2, "tools/call", {name: "bad_state"})?}
+{asked(3, "tools/list", empty)?}
+"""
+  let found = replies(ctx.xsh_bin, ctx.temp_root, input, script: "stubborn")?
+  assert found.len() == 3
+  for reply in found {
+    if reply.get("id")? == 3 { assert "result" in reply } else { assert code(reply)? == protocol.internal_error }
+  }
+}
+
+test test_end_of_input_stops_running_calls_and_still_answers { |ctx|
+  let input = f"{asked(1, "tools/call", {name: "linger"})?}\n"
+  let found = replies(ctx.xsh_bin, ctx.temp_root, input, script: "stubborn")?
+  assert found.len() == 1 and "result" in found[0]
+}
+
+test test_a_call_canceled_in_the_queue_never_runs { |ctx|
+  let calls = [asked(n, "tools/call", {name: "linger"})? for n in range(12)]
+  let cancel = json.encode(protocol.notification("notifications/cancelled", {requestId: 11}))?
+  let found = replies(ctx.xsh_bin, ctx.temp_root, calls.join("\n") + f"\n{cancel}\n", script: "stubborn")?
+  assert found.len() == 11
+  assert (ctx.temp_root / "started").read_lines()?.len() == 11
 }

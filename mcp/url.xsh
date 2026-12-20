@@ -20,6 +20,11 @@ export pure origin(url: Url) -> Str {
   f"{url.scheme}://{url.authority}"
 }
 
+## True when the URL names this machine.
+export pure local(url: Url) -> Bool {
+  rx"^(localhost|127(\.[0-9]+){1,3}|\[::1\]|0(\.0){0,3}|\[::\])(:[0-9]+)?$".matches(url.authority)
+}
+
 ## True when the URL is protected in transit: HTTPS, or plain HTTP that never
 ## leaves this machine.
 export pure private(url: Url) -> Bool {

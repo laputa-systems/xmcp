@@ -42,7 +42,7 @@ export pure feed(reader: Reader, received: Bytes, limit: Int) -> Result[Fed, Err
     match name {
       "data" => data += [value]
       "id" => last_id = value
-      "retry" => retry_ms = value.parse_uint() ?? retry_ms
+      "retry" => if rx"^[0-9]{1,9}$".matches(value) { retry_ms = value as Int }
       else => ()
     }
   }

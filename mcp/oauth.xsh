@@ -81,8 +81,18 @@ export pure challenge(headers: List[url.Header]) -> Map[Str] {
   found
 }
 
+# A remote party may not point this machine at its own local services.
+pure permit(address: Str, named_by: Str) -> Result[Unit] {
+  let target = url.parse(address)?
+  return Err(error.failure(f"{address} is neither HTTPS nor loopback")) unless url.private(target)
+  if url.local(target) and ! url.local(url.parse(named_by)?) {
+    return Err(error.failure(f"{named_by} names the local address {address}"))
+  }
+
+  Ok(())
+}
+
 proc fetch(address: Str) -> Result[Map[Any]?] {
-  return Err(error.failure(f"{address} is neither HTTPS nor loopback")) unless url.private(url.parse(address)?)
   let response = net.request({
     method: "GET",
     url: address,
@@ -117,12 +127,14 @@ export proc locate(server: Str, refused: Map[Str]) -> Result[Resource, Error] {
     [known + at.path, known]
   }
   for place in places {
+    permit(place, server)
     let document = fetch(place)?
     continue when document == null
     let named = document.get("resource")?.require(Str)?
     if ! covers(named, server) { return Err(error.failure(f"resource metadata describes {named}, not {server}")) }
     let issuers = document.get("authorization_servers")?.require(List[Str])?
     return Err(error.failure("resource metadata names no authorization server")) when issuers.is_empty()
+    for issuer in issuers { permit(issuer, server) }
     let scopes = if "scopes_supported" in document {
       document.get("scopes_supported")?.require(List[Str])?
     } else {
@@ -177,9 +189,9 @@ proc issuer_metadata(issuer: Str) -> Result[Issuer] {
       return Err(error.failure(f"{issuer} does not support PKCE with S256"))
     }
 
-    for endpoint in [found.authorization_endpoint, found.token_endpoint] {
-      return Err(error.failure(f"{endpoint} is neither HTTPS nor loopback")) unless url.private(url.parse(endpoint)?)
-    }
+    permit(found.authorization_endpoint, issuer)
+    permit(found.token_endpoint, issuer)
+    if let endpoint = found.registration_endpoint { permit(endpoint, issuer) }
 
     return Ok(found)
   }
@@ -188,7 +200,6 @@ proc issuer_metadata(issuer: Str) -> Result[Issuer] {
 }
 
 proc post(address: Str, kind: Str, body: Str, headers: List[url.Header] = []) -> Result[Map[Any]] {
-  return Err(error.failure(f"{address} is neither HTTPS nor loopback")) unless url.private(url.parse(address)?)
   let response = net.request({
     method: "POST",
     url: address,

@@ -68,7 +68,8 @@ them.
 
 The whole of 2020-12 validation, with draft-07 schemas converted on reading because the v1 SDK declares them.
 
-`format` is an annotation, as the specification makes it by default. A schema is refused with an error, never
+`format` is an annotation, as the specification makes it by default. A reference must lead to a schema, and a
+value that takes unreasonable work to judge is refused. A schema is refused with an error, never
 half enforced, when it refers to another document, uses `$dynamicRef`, or has a pattern XSH's regular
 expressions cannot express.
 

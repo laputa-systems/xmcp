@@ -4,17 +4,22 @@
 ##! Validation never fetches a reference. A keyword this module cannot honor is
 ##! an error from `check`, never a silent pass.
 
+use json
 use regex
 
 const dialect = "https://json-schema.org/draft/2020-12/schema"
 const older = "http://json-schema.org/draft-07/schema"
 const max_depth = 64
 const max_subschemas = 4096
+const max_work = 100000
+const max_issues = 20
 
 ## A schema whose keywords and references are known to be supported.
 export type Checked = {root: Map[Any], anchors: Map[Any], track: Bool}
 
-type Outcome = {issues: List[Str] = [], props: List[Str] = [], items: Map[Bool] = {}}
+# `used` counts the work of the whole validation so far, so that a small hostile
+# schema cannot ask for an unbounded amount of it.
+type Outcome = {used: Int, issues: List[Str] = [], props: Map[Bool] = {}, items: Map[Bool] = {}}
 
 const annotations = [
   "$schema",
@@ -118,6 +123,36 @@ export pure same(left: Any, right: Any) -> Bool {
   left == right
 }
 
+# Values that are the `same` share a bucket. Different large numbers may too.
+pure bucket(value: Any) -> Result[Str] {
+  let n = number(value)
+  return Ok(f"{n + 0.0}") when n != null
+  match value {
+    listed is List[Any] => {
+      let parts = [bucket(item)? for item in listed]
+      Ok(f"[{parts.join(",")}]")
+    }
+    members is Map[Any] => {
+      let names = members.keys() |> sort
+      let parts = [f"{json.encode(name)?}:{bucket(members.get(name)?)?}" for name in names]
+      Ok("{" + parts.join(",") + "}")
+    }
+    else => json.encode(value)
+  }
+}
+
+pure repeats(listed: List[Any]) -> Result[Bool] {
+  var seen: Map[List[Any]] = {}
+  for item in listed {
+    let key = bucket(item)?
+    let near = seen.get(key) ?? []
+    return Ok(true) when near |> any { |other| same(other, item) }
+    seen[key] = near + [item]
+  }
+
+  Ok(false)
+}
+
 pure typed(name: Any, value: Any) -> Bool {
   match name {
     "null" => value is Null
@@ -135,10 +170,18 @@ pure escaped(token: Str) -> Str {
   token.replace("~", with: "~0").replace("/", with: "~1")
 }
 
+# Follows a pointer through keywords that hold schemas, so that it can only end
+# at a schema `scan` has checked.
 pure pointer(root: Any, path: Str) -> Result[Any] {
   var here = root
+  var inside = false
   for raw in path.split("/")[1..] {
     let token = raw.replace("~1", with: "/").replace("~0", with: "~")
+    if ! inside and token not in single and token not in many and token not in keyed {
+      return Err(error.failure(f"reference #{path} does not lead to a schema"))
+    }
+
+    inside = ! inside and token not in single
     here = match here {
       object is Map[Any] => object.get(token)?,
       list is List[Any] => list.get(token as Int)?,
@@ -146,6 +189,7 @@ pure pointer(root: Any, path: Str) -> Result[Any] {
     }
   }
 
+  return Err(error.failure(f"reference #{path} does not lead to a schema")) when inside
   Ok(here)
 }
 
@@ -305,10 +349,33 @@ export pure check(declared: Map[Any]) -> Result[Checked, Error] {
   Ok(context)
 }
 
+# Keeps the first few issues: one is enough to refuse, and nobody reads them all.
+pure joined(have: List[Str], more: List[Str]) -> List[Str] {
+  return have when more.is_empty() or have.len() >= max_issues
+  have + more
+}
+
+# Adds what a schema found about the same value.
 pure merge(into: Outcome, from: Outcome) -> Outcome {
+  var props = into.props
   var items = into.items
+  for name in from.props.keys() { props[name] = true }
   for key in from.items.keys() { items[key] = true }
-  Outcome(issues: into.issues + from.issues, props: into.props + from.props, items:)
+  Outcome(used: from.used, issues: joined(into.issues, from.issues), props:, items:)
+}
+
+# Adds what a schema found about a member of the value.
+pure gather(into: Outcome, from: Outcome) -> Outcome {
+  {...into, used: from.used, issues: joined(into.issues, from.issues)}
+}
+
+# Adds only the work of a schema whose findings do not count.
+pure spend(into: Outcome, from: Outcome) -> Outcome {
+  {...into, used: from.used}
+}
+
+pure blame(into: Outcome, at: Str, message: Str) -> Outcome {
+  {...into, issues: joined(into.issues, issue(at, message))}
 }
 
 pure passed(outcome: Outcome) -> Bool {
@@ -364,11 +431,14 @@ pure visit_number(schema: Map[Any], value: Float, at: Str) -> List[Str] {
   issues
 }
 
-pure visit_object(context: Checked, schema: Map[Any], value: Map[Any], at: Str, depth: Int) -> Outcome {
-  var out = Outcome(limits(schema, at, value.len().float(), ["minProperties", "maxProperties"], "properties"))
+pure visit_object(context: Checked, schema: Map[Any], value: Map[Any], at: Str, depth: Int, used: Int) -> Outcome {
+  var out = Outcome(
+    used:,
+    issues: limits(schema, at, value.len().float(), ["minProperties", "maxProperties"], "properties"),
+  )
   if "required" in schema {
     for name in schema.get("required")?.require(List[Str])? {
-      if name not in value { out = {...out, issues: out.issues + issue(at, f"missing required property {name}")} }
+      if name not in value { out = blame(out, at, f"missing required property {name}") }
     }
   }
 
@@ -376,15 +446,14 @@ pure visit_object(context: Checked, schema: Map[Any], value: Map[Any], at: Str, 
     for {key, value: names} in schema.get("dependentRequired")?.require(Map[List[Str]])? {
       if key in value {
         for name in names {
-          if name not in value {
-            out = {...out, issues: out.issues + issue(at, f"property {key} requires {name}")}
-          }
+          if name not in value { out = blame(out, at, f"property {key} requires {name}") }
         }
       }
     }
   }
 
   let properties: Map[Any] = if "properties" in schema { schema.get("properties")?.require()? } else { {} }
+  var props: Map[Bool] = {}
   let patterns: Map[Any] = if "patternProperties" in schema {
     schema.get("patternProperties")?.require()?
   } else {
@@ -395,13 +464,13 @@ pure visit_object(context: Checked, schema: Map[Any], value: Map[Any], at: Str, 
     var matched = false
     if name in properties {
       matched = true
-      out = {...out, issues: out.issues + visit(context, properties.get(name)?, member, place, depth + 1).issues}
+      out = gather(out, visit(context, properties.get(name)?, member, place, depth + 1, out.used))
     }
 
     for {key: pattern, value: child} in patterns {
       if regex.compile(pattern)?.matches(name) {
         matched = true
-        out = {...out, issues: out.issues + visit(context, child, member, place, depth + 1).issues}
+        out = gather(out, visit(context, child, member, place, depth + 1, out.used))
       }
     }
 
@@ -409,37 +478,38 @@ pure visit_object(context: Checked, schema: Map[Any], value: Map[Any], at: Str, 
       matched = true
       let child = schema.get("additionalProperties")?
       if child == false {
-        out = {...out, issues: out.issues + issue(at, f"unexpected property {name}")}
+        out = blame(out, at, f"unexpected property {name}")
       } else {
-        out = {...out, issues: out.issues + visit(context, child, member, place, depth + 1).issues}
+        out = gather(out, visit(context, child, member, place, depth + 1, out.used))
       }
     }
 
-    if matched and context.track { out = {...out, props: [@out.props, name]} }
+    if matched and context.track { props[name] = true }
     if "propertyNames" in schema {
-      out = {...out, issues: out.issues + visit(context, schema.get("propertyNames")?, name, place, depth + 1).issues}
+      out = gather(out, visit(context, schema.get("propertyNames")?, name, place, depth + 1, out.used))
     }
   }
 
+  out = {...out, props: props}
   if "dependentSchemas" in schema {
     for {key, value: child} in schema.get("dependentSchemas")?.require(Map[Any])? {
-      if key in value { out = merge(out, visit(context, child, value, at, depth + 1)) }
+      if key in value { out = merge(out, visit(context, child, value, at, depth + 1, out.used)) }
     }
   }
 
   out
 }
 
-pure visit_array(context: Checked, schema: Map[Any], value: List[Any], at: Str, depth: Int) -> Outcome {
-  var issues = limits(schema, at, value.len().float(), ["minItems", "maxItems"], "items")
+pure visit_array(context: Checked, schema: Map[Any], value: List[Any], at: Str, depth: Int, used: Int) -> Outcome {
+  var out = Outcome(used:, issues: limits(schema, at, value.len().float(), ["minItems", "maxItems"], "items"))
   var items: Map[Bool] = {}
   let prefix: List[Any] = if "prefixItems" in schema { schema.get("prefixItems")?.require()? } else { [] }
   for i in range(value.len()) {
     if i < prefix.len() {
-      issues += visit(context, prefix[i], value[i], f"{at}/{i}", depth + 1).issues
+      out = gather(out, visit(context, prefix[i], value[i], f"{at}/{i}", depth + 1, out.used))
       if context.track { items[f"{i}"] = true }
     } else if "items" in schema {
-      issues += visit(context, schema.get("items")?, value[i], f"{at}/{i}", depth + 1).issues
+      out = gather(out, visit(context, schema.get("items")?, value[i], f"{at}/{i}", depth + 1, out.used))
       if context.track { items[f"{i}"] = true }
     }
   }
@@ -447,44 +517,40 @@ pure visit_array(context: Checked, schema: Map[Any], value: List[Any], at: Str, 
   if "contains" in schema {
     var found = 0
     for i in range(value.len()) {
-      if passed(visit(context, schema.get("contains")?, value[i], at, depth + 1)) {
+      let inner = visit(context, schema.get("contains")?, value[i], at, depth + 1, out.used)
+      out = spend(out, inner)
+      if passed(inner) {
         found += 1
         if context.track { items[f"{i}"] = true }
       }
     }
 
     let low = number(schema.get("minContains") ?? 1) ?? 1.0
-    if found.float() < low { issues += issue(at, f"expected at least {low} matching items") }
+    if found.float() < low { out = blame(out, at, f"expected at least {low} matching items") }
     if "maxContains" in schema {
       let high = number(schema.get("maxContains")?) ?? 0.0
-      if found.float() > high { issues += issue(at, f"expected at most {high} matching items") }
+      if found.float() > high { out = blame(out, at, f"expected at most {high} matching items") }
     }
   }
 
   if (schema.get("uniqueItems") ?? false) == true {
-    var duplicate = false
-    for i in range(value.len()) {
-      for j in range(i) {
-        if ! duplicate and same(value[i], value[j]) { duplicate = true }
-      }
-    }
-
-    if duplicate { issues += issue(at, "items must be unique") }
+    out = {...out, used: out.used + value.len()}
+    if repeats(value) { out = blame(out, at, "items must be unique") }
   }
 
-  Outcome(issues:, items:)
+  {...out, items: items}
 }
 
-pure visit_branches(context: Checked, schema: Map[Any], value: Any, at: Str, depth: Int) -> Outcome {
-  var out = Outcome()
+pure visit_branches(context: Checked, schema: Map[Any], value: Any, at: Str, depth: Int, used: Int) -> Outcome {
+  var out = Outcome(used:)
   if "$ref" in schema {
     let target = resolve(context, schema.get("$ref")?.require()?)?
-    out = merge(out, visit(context, target, value, at, depth + 1))
+    out = merge(out, visit(context, target, value, at, depth + 1, out.used))
   }
 
   if "allOf" in schema {
     for child in schema.get("allOf")?.require(List[Any])? {
-      out = merge(out, visit(context, child, value, at, depth + 1))
+      out = merge(out, visit(context, child, value, at, depth + 1, out.used))
     }
   }
 
@@ -492,40 +558,56 @@ pure visit_branches(context: Checked, schema: Map[Any], value: Any, at: Str, dep
     if key in schema {
       var found = 0
       for child in schema.get(key)?.require(List[Any])? {
-        let branch = visit(context, child, value, at, depth + 1)
+        let branch = visit(context, child, value, at, depth + 1, out.used)
+        out = spend(out, branch)
         if passed(branch) {
           found += 1
           out = merge(out, branch)
         }
       }
 
-      if found == 0 { out = {...out, issues: out.issues + issue(at, f"matches no {key} branch")} }
-      if key == "oneOf" and found > 1 {
-        out = {...out, issues: out.issues + issue(at, f"matches {found} oneOf branches")}
-      }
+      if found == 0 { out = blame(out, at, f"matches no {key} branch") }
+      if key == "oneOf" and found > 1 { out = blame(out, at, f"matches {found} oneOf branches") }
     }
   }
 
-  if "not" in schema and passed(visit(context, schema.get("not")?, value, at, depth + 1)) {
-    out = {...out, issues: out.issues + issue(at, "matches a forbidden schema")}
+  if "not" in schema {
+    let inner = visit(context, schema.get("not")?, value, at, depth + 1, out.used)
+    out = spend(out, inner)
+    if passed(inner) { out = blame(out, at, "matches a forbidden schema") }
   }
 
   if "if" in schema {
-    let test = visit(context, schema.get("if")?, value, at, depth + 1)
+    let test = visit(context, schema.get("if")?, value, at, depth + 1, out.used)
+    out = spend(out, test)
     if passed(test) { out = merge(out, test) }
     let next = if passed(test) { "then" } else { "else" }
-    if next in schema { out = merge(out, visit(context, schema.get(next)?, value, at, depth + 1)) }
+    if next in schema { out = merge(out, visit(context, schema.get(next)?, value, at, depth + 1, out.used)) }
   }
 
   out
 }
 
-pure visit(context: Checked, schema: Any, value: Any, at: Str, depth: Int) -> Outcome {
-  return Outcome() when schema == true
-  return Outcome(issue(at, "no value is allowed")) when schema == false
-  return Outcome(issue(at, "validation nests too deeply")) when depth > max_depth * 4
+# What applying one schema object to one value costs besides its subschemas.
+pure cost(schema: Map[Any], value: Any) -> Int {
+  var found = 1
+  for key in ["enum", "required"] {
+    if key in schema { found += schema.get(key)?.require(List[Any])?.len() }
+  }
+
+  if value is Map[Any] and "patternProperties" in schema {
+    found += value.len() * schema.get("patternProperties")?.require(Map[Any])?.len()
+  }
+
+  found
+}
+
+pure visit(context: Checked, schema: Any, value: Any, at: Str, depth: Int, used: Int) -> Outcome {
+  return Outcome(used:) when used > max_work or schema == true
+  return Outcome(used:, issues: issue(at, "no value is allowed")) when schema == false
+  return Outcome(max_work + 1) when depth > max_depth * 4
   let object = schema.require(Map[Any])?
-  var out = visit_branches(context, object, value, at, depth)
+  var out = visit_branches(context, object, value, at, depth, used + cost(object, value))
   if "type" in object {
     let names: List[Any] = match object.get("type")? {
       listed is List[Any] => listed,
@@ -533,18 +615,18 @@ pure visit(context: Checked, schema: Any, value: Any, at: Str, depth: Int) -> Ou
     }
     if ! (names |> any { |name| typed(name, value) }) {
       let wanted = [name for name in names.require(List[Str])?].join(" or ")
-      out = {...out, issues: out.issues + issue(at, f"expected {wanted}")}
+      out = blame(out, at, f"expected {wanted}")
     }
   }
 
   if "const" in object and ! same(object.get("const")?, value) {
-    out = {...out, issues: out.issues + issue(at, "does not equal the required constant")}
+    out = blame(out, at, "does not equal the required constant")
   }
 
   if "enum" in object {
     let listed = object.get("enum")?.require(List[Any])?
     if ! (listed |> any { |item| same(item, value) }) {
-      out = {...out, issues: out.issues + issue(at, "is not one of the allowed values")}
+      out = blame(out, at, "is not one of the allowed values")
     }
   }
 
@@ -552,14 +634,17 @@ pure visit(context: Checked, schema: Any, value: Any, at: Str, depth: Int) -> Ou
     text is Str => {
       out = {
         ...out,
-        issues: out.issues + limits(object, at, text.count_chars().float(), ["minLength", "maxLength"], "characters"),
+        issues: joined(
+          out.issues,
+          limits(object, at, text.count_chars().float(), ["minLength", "maxLength"], "characters"),
+        ),
       }
       if "pattern" in object and ! regex.compile(object.get("pattern")?.require()?)?.matches(text) {
-        out = {...out, issues: out.issues + issue(at, "does not match the required pattern")}
+        out = blame(out, at, "does not match the required pattern")
       }
     }
     members is Map[Any] => {
-      out = merge(out, visit_object(context, object, members, at, depth))
+      out = merge(out, visit_object(context, object, members, at, depth, out.used))
       if "unevaluatedProperties" in object {
         for name in members.keys() {
           if name not in out.props {
@@ -569,32 +654,43 @@ pure visit(context: Checked, schema: Any, value: Any, at: Str, depth: Int) -> Ou
               members.get(name)?,
               f"{at}/{escaped(name)}",
               depth + 1,
+              out.used,
             )
-            out = {...out, issues: out.issues + rest.issues, props: [@out.props, name]}
+            out = gather(out, rest)
           }
         }
+
+        out = {...out, props: {name: true for name in members.keys()}}
       }
     }
     listed is List[Any] => {
-      out = merge(out, visit_array(context, object, listed, at, depth))
+      out = merge(out, visit_array(context, object, listed, at, depth, out.used))
       if "unevaluatedItems" in object {
+        var items = out.items
         for i in range(listed.len()) {
           if f"{i}" not in out.items {
-            let rest = visit(context, object.get("unevaluatedItems")?, listed[i], f"{at}/{i}", depth + 1)
-            out = {...out, issues: out.issues + rest.issues, items: out.items.set(f"{i}", true)}
+            out = gather(
+              out,
+              visit(context, object.get("unevaluatedItems")?, listed[i], f"{at}/{i}", depth + 1, out.used),
+            )
+            items[f"{i}"] = true
           }
         }
+
+        out = {...out, items: items}
       }
     }
-    else => if let n = number(value) { out = {...out, issues: out.issues + visit_number(object, n, at)} }
+    else => if let n = number(value) { out = {...out, issues: joined(out.issues, visit_number(object, n, at))} }
   }
 
   out
 }
 
-## List every violation as `/path: reason`. An empty list means valid.
+## List every violation as `/path: reason`. An empty list means valid. A value
+## that takes unreasonable work to judge is refused.
 export pure violations(schema: Checked, value: Any) -> List[Str] {
-  visit(schema, schema.root, value, "", 0).issues
+  let found = visit(schema, schema.root, value, "", 0, 0)
+  if found.used > max_work { issue("", "validation takes too much work") } else { found.issues }
 }
 
 ## Add descriptions to the top-level properties of an object schema.

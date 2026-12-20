@@ -50,3 +50,30 @@ test test_only_offered_methods_are_found {
     assert refused.get("code")? == protocol.method_not_found
   }
 }
+
+proc remember(call: mcp.Call) -> Result[Map[Any], Error] {
+  if let state = call.state { return Ok(mcp.text(state)) }
+  Ok(mcp.ask({}, state: "kept"))
+}
+
+test test_sealed_state_continues_only_the_same_request_by_the_same_caller {
+  let server = mcp.server("t", "1", tools: [mcp.tool("remember", "", remember), mcp.tool("other", "", remember)])
+  let registry = dispatch.prepare(server, random.secure_bytes(32)?)?
+  let first: Map[Any] = {name: "remember", arguments: {file: "a"}}
+  let ada: Map[Any] = {subject: "ada", scopes: ["read"]}
+  let request = protocol.Frame(kind: protocol.Asked, id: 1, method: "tools/call", params: first)
+  let asked = protocol.object(dispatch.answer(registry, request, link.Detached, principal: ada)?, "result")
+  let next = first.set("requestState", asked.get("requestState")?).set("inputResponses", {})
+  let stepped_up: Map[Any] = {subject: "ada", scopes: ["read", "write"]}
+  let eve: Map[Any] = {subject: "eve", scopes: ["read"]}
+  for {params, caller, accepted} in [
+    {params: next, caller: ada, accepted: true},
+    {params: next, caller: stepped_up, accepted: true},
+    {params: next, caller: eve, accepted: false},
+    {params: next.set("arguments", {file: "b"}), caller: ada, accepted: false},
+    {params: next.set("name", "other"), caller: ada, accepted: false},
+  ] {
+    let reply = dispatch.answer(registry, {...request, params: params}, link.Detached, principal: caller)?
+    assert "result" in reply == accepted
+  }
+}

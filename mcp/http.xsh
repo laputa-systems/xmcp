@@ -18,11 +18,12 @@ use net
 use random
 use time
 
+const head_limit = 5s
 const arrival_limit = 60s
 const singular = ["host", "content-length", "content-type", "authorization", "origin"]
-const read_timeout = 30s
 const send_timeout = 30s
 const max_sessions = 1024
+const idle_session = 10m
 const loopback = ["localhost", "127.0.0.1", "[::1]"]
 const reasons: Map[Str] = {
   "200": "OK",
@@ -50,7 +51,8 @@ export error Denial = Unknown | NeedsScope(scope: Str)
 
 ## Judges a token and returns who it belongs to. It must check that the token
 ## was issued by one of the gate's issuers for the gate's resource, and is
-## still valid. The result reaches handlers as `call.principal`.
+## still valid. The result reaches handlers as `call.principal`. Its `subject`
+## names the caller the same way for every token, and no one else.
 export type Verifier = proc(claim: Claim) [fs, net, process, env, time, error, io] -> Result[Map[Any], Error]
 
 ## Protects a server as an OAuth resource. Build it with `protect`.
@@ -110,20 +112,23 @@ pure fold_headers(sent: List[url.Header]) -> Result[Map[Str]] {
   Ok(found)
 }
 
-proc more(connection: TcpConnection, started: Int) -> Result[Bytes] {
+proc more(connection: TcpConnection, started: Int, limit: Duration) -> Result[Bytes] {
   let waited = time.millis((time.monotonic()? - started) / 1000000)
-  return Err(rejection(408, "the request took too long to arrive")) when waited > arrival_limit
-  let chunk = connection.recv(65536, timeout: read_timeout)?
+  let late = rejection(408, "the request took too long to arrive")
+  return Err(late) when waited >= limit
+  let chunk = connection.recv(65536, timeout: limit - waited) ?? { |problem|
+    return Err(if problem is Timeout { late } else { problem })
+  }
   return Err(error.failure("the peer closed the connection")) when chunk.is_empty()
   Ok(chunk)
 }
 
 proc receive(connection: TcpConnection, max_body: Int) -> Result[Exchange] {
   let started = time.monotonic()?
-  var buffer = more(connection, started)?
+  var buffer = more(connection, started, head_limit)?
   var parsed = net.parse_request_head(buffer)
   while parsed is Ok(null) {
-    buffer = bytes.concat([buffer, more(connection, started)?])
+    buffer = bytes.concat([buffer, more(connection, started, head_limit)?])
     parsed = net.parse_request_head(buffer)
   }
 
@@ -144,7 +149,7 @@ proc receive(connection: TcpConnection, max_body: Int) -> Result[Exchange] {
   var parts = [buffer.slice(head.consumed, buffer.len() - head.consumed)]
   var have = parts[0].len()
   while have < length {
-    let chunk = more(connection, started)?
+    let chunk = more(connection, started, arrival_limit)?
     parts += [chunk]
     have += chunk.len()
   }
@@ -224,6 +229,22 @@ proc finish(channel: link.Channel, reply: Map[Any], extra: Map[Str]) {
   respond_json(channel.connection, status_of(reply), reply, extra)
 }
 
+# Open streams hold their workers, so they may take only some of them.
+proc stream_slot(settings: Settings, channel: link.Channel) -> Result[Path?] {
+  let streams = settings.state / "streams"
+  let turn = fs.lock(streams)?
+  let open = fs.children(streams)? |> count()
+  let slot = streams / channel.opened.name()
+  let free = open < settings.streams
+  if free { slot.write("") }
+  fs.unlock(turn)
+  if free { Ok(slot) } else { Ok(null) }
+}
+
+proc busy(connection: TcpConnection) {
+  respond(connection, 503, "", {"Retry-After": "5"})
+}
+
 proc serve_modern(settings: Settings, channel: link.Channel, exchange: Exchange, request: protocol.Frame) {
   for refusal in [header_refusal(settings.registry, request, exchange.headers), protocol.metadata_refusal(request)] {
     if let refused = refusal { return respond_json(channel.connection, 400, refused, {}) }
@@ -237,10 +258,8 @@ proc serve_modern(settings: Settings, channel: link.Channel, exchange: Exchange,
     )
   }
 
-  let slot = settings.state / "streams" / channel.opened.name()
-  let busy = fs.children(settings.state / "streams")? |> count()
-  if busy >= settings.streams { return respond(channel.connection, 503, "", {"Retry-After": "5"}) }
-  slot.write("")
+  let slot = stream_slot(settings, channel)?
+  return busy(channel.connection) when slot == null
   defer { slot.remove() }
   finish(channel, dispatch.answer(settings.registry, request, .Http(channel), principal: exchange.principal)?, {})
 }
@@ -248,11 +267,16 @@ proc serve_modern(settings: Settings, channel: link.Channel, exchange: Exchange,
 proc open_session(settings: Settings, channel: link.Channel, request: protocol.Frame, owner: Map[Any]?) {
   let sessions = settings.state / "sessions"
   let open = fs.children(sessions)? |> sort-by .modified
-  if open.len() >= max_sessions { open[0].path.remove() }
+  if open.len() >= max_sessions {
+    let idle = time.now() - open[0].modified * 1000
+    return busy(channel.connection) when time.millis(idle) < idle_session
+    open[0].path.remove()
+  }
+
   let id = random.secure_bytes(32)?.hex()
   let session = sessions / id
   session.mkdir()
-  (session / "owner").write(json.encode(owner)?)
+  (session / "owner").write(dispatch.owner(owner)?)
   respond_json(channel.connection, 200, legacy.open(settings.registry, session, request)?, {"Mcp-Session-Id": id})
 }
 
@@ -266,7 +290,7 @@ proc serve_legacy(settings: Settings, channel: link.Channel, exchange: Exchange,
   return respond(connection, 400, "", {}) when id == ""
   let session = settings.state / "sessions" / id
   if ! rx"^[0-9a-f]{64}$".matches(id) or ! session.exists() { return respond(connection, 404, "", {}) }
-  if (session / "owner").read_text()? != json.encode(exchange.principal)? { return respond(connection, 404, "", {}) }
+  if (session / "owner").read_text()? != dispatch.owner(exchange.principal)? { return respond(connection, 404, "", {}) }
   if exchange.method == "DELETE" {
     session.remove()
     return respond(connection, 200, "", {})
@@ -274,18 +298,27 @@ proc serve_legacy(settings: Settings, channel: link.Channel, exchange: Exchange,
 
   if let sent = frame {
     match sent.kind {
-      protocol.Asked => return finish(
-        channel,
-        legacy.answer(settings.registry, session, sent, .Http(channel), principal: exchange.principal)?,
-        {},
-      )
+      protocol.Asked => {
+        let wanted = legacy.call_path(session, sent.id)?
+        wanted.write("")
+        defer { wanted.remove() }
+        let to = link.Http({...channel, wanted: wanted})
+        return finish(channel, legacy.answer(settings.registry, session, sent, to, principal: exchange.principal)?, {})
+      }
       protocol.Answered => legacy.deliver(session, sent)
-      else => ()
+      else => {
+        if sent.method == "notifications/cancelled" {
+          legacy.call_path(session, protocol.field(sent.params, "requestId"))?.remove()
+        }
+      }
     }
 
     return respond(connection, 202, "", {})
   }
 
+  let slot = stream_slot(settings, channel)?
+  return busy(connection) when slot == null
+  defer { slot.remove() }
   link.open(channel)
   legacy.follow(settings.registry, session, .Http(channel))
   channel.opened.remove()

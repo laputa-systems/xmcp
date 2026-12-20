@@ -14,6 +14,8 @@ use mcp.link
 use mcp.protocol
 use random
 
+const at_end = "end of input"
+
 enum Task { Read, Perform, Follow }
 
 type Work = {task: Task, rest: Bytes = b"", request: protocol.Frame? = null, marker: Path = p"", key: Str = ""}
@@ -64,18 +66,28 @@ proc perform(settings: Settings, work: Work) -> Result[Done] {
   match work.task {
     Read => read_frames(work.rest, settings.max_frame)
     Follow => {
-      legacy.follow(settings.registry, settings.session, to)
+      if let Err(problem) = legacy.follow(settings.registry, settings.session, to) {
+        eprint --flush f"mcp: {problem.message}"
+      }
+
       Ok(Done(key: work.key))
     }
     Perform => {
       if let request = work.request {
+        return Ok(Done(key: work.key)) when unwanted(work.marker)
         let reply = reply_to(settings, request, to)?
-        if ! link.canceled(to) { link.send(to, reply) }
+        if ! unwanted(work.marker) { link.send(to, reply) }
       }
 
       Ok(Done(key: work.key))
     }
   }
+}
+
+# A marker appears when its call should stop: empty when the client canceled the
+# call, and `at_end` when input ended and a reply may still be read.
+proc unwanted(marker: Path) -> Result[Bool] {
+  Ok(marker.exists()? and marker.read_text()? == "")
 }
 
 ## Serve until stdin closes and every accepted call has finished. At most
@@ -100,7 +112,9 @@ export proc serve(server: mcp.Server, jobs = 8, max_frame = 4194304) -> Result[U
       if done.reading {
         queue.push(Work(task: Read, rest: done.rest))
       } else {
-        for key in listening { (running.get(key)?).write("") }
+        for marker in running.values() {
+          if ! marker.exists() { link.publish(marker, at_end) }
+        }
       }
 
       for frame in done.frames {

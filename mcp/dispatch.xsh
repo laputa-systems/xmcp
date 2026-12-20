@@ -235,15 +235,23 @@ pure conclude(
   var reply = body
   if "requestState" in body {
     let state = protocol.field(body, "requestState").require(Str)?
-    reply["requestState"] = seal.close(registry.key, binding(call), state, now)?
+    reply["requestState"] = seal.close(registry.key, binding(request, call.principal)?, state, now)?
   }
 
   Ok(complete(registry, request.id, reply))
 }
 
-pure binding(call: mcp.Call) -> Str {
-  let who = if let principal = call.principal { json.encode(principal) ?? "" } else { "" }
-  f"{call.method}\n{call.name}\n{who}"
+## The caller a session or sealed state belongs to. A principal keeps its
+## `subject` while its other members, such as scopes, change.
+export pure owner(principal: Map[Any]?) -> Result[Str, Error] {
+  if principal == null { Ok("") } else { json.encode(principal.get("subject")?) }
+}
+
+# State continues one request: the same method and parameters by the same caller.
+pure binding(request: protocol.Frame, principal: Map[Any]?) -> Result[Str] {
+  var params = request.params
+  for key in ["_meta", "inputResponses", "requestState"] { params = params.remove(key) }
+  Ok(f"{request.method}\n{json.encode(params)?}\n{owner(principal)?}")
 }
 
 pure refusal(id: Any, outcome: Result[Map[Any], Error]) -> Map[Any]? {
@@ -456,16 +464,24 @@ proc listen(registry: Registry, request: protocol.Frame, to: link.Link, watch: m
   Ok(complete(registry, request.id, {_meta: tagged}))
 }
 
-## Answer one request whose metadata was already admitted.
+## Answer one request whose metadata was already admitted. A failure nobody
+## handled becomes an error reply.
 export proc answer(
   registry: Registry,
   request: protocol.Frame,
   to: link.Link,
   principal: Map[Any]? = null,
 ) -> Result[Map[Any], Error] {
+  let reply = route(registry, request, to, principal) ?? {
+    return Ok(protocol.failure(request.id, protocol.internal_error, .message))
+  }
+  Ok(reply)
+}
+
+proc route(registry: Registry, request: protocol.Frame, to: link.Link, principal: Map[Any]?) -> Result[Map[Any]] {
   let server = registry.server
   let offered = capabilities(server)
-  let owner = match request.method {
+  let feature = match request.method {
     "tools/list" | "tools/call" => "tools",
     "resources/list" | "resources/read" | "resources/templates/list" => "resources",
     "prompts/list" | "prompts/get" => "prompts",
@@ -473,7 +489,7 @@ export proc answer(
     "server/discover" | "subscriptions/listen" => "",
     else => "none",
   }
-  if owner != "" and owner not in offered {
+  if feature != "" and feature not in offered {
     return Ok(protocol.failure(request.id, protocol.method_not_found, f"Method not found: {request.method}"))
   }
 
@@ -515,7 +531,7 @@ export proc answer(
   )
   if "requestState" in request.params {
     let sealed = protocol.field(request.params, "requestState").require(Str) ?? ""
-    let state = seal.open(registry.key, binding(call), sealed, time.now()) ?? { |_|
+    let state = seal.open(registry.key, binding(request, principal)?, sealed, time.now()) ?? { |_|
       return Ok(protocol.failure(request.id, protocol.invalid_params, "Invalid requestState"))
     }
     call = {...call, state: state}

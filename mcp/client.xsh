@@ -27,6 +27,8 @@ const slice = 100ms
 const short_slice = 20ms
 const stream_attempts = 100
 const max_rounds = 16
+const farewell = 2s
+const shortest_retry = 100ms
 const max_pages = 10000
 
 ## Failures of a call. `Replied` is the server's own error response.
@@ -63,9 +65,10 @@ export type Options = {
 
 ## Describe this client. `capabilities` says which questions `answer` can take.
 ## `revision` pins a protocol revision instead of finding one. `state` is a
-## private directory that keeps tokens between runs; without it they end with
-## the connection. A call fails after `quiet` without a message or after
-## `longest` in all.
+## private directory that keeps each address's tokens between runs; without it
+## they end with the connection. A call fails after `quiet` without a message or
+## after `longest` in all. Time spent answering the server's questions or
+## signing in does not count.
 export pure options(
   name: Str,
   version: Str,
@@ -102,12 +105,14 @@ export type Connection = {
   revision: Str,
   server: Map[Any],
   state: Path,
-  root: FsRoot?,
+  tokens: Path,
+  root: FsRoot,
   child: ProcessHandle?,
   url: Str,
 }
 
-type Waiting = {id: Str, notice: Listener?, quiet: Duration?, longest: Duration}
+# `started` and `heard` are monotonic times. A null `quiet` waits forever.
+type Waiting = {id: Str, notice: Listener?, quiet: Duration?, longest: Duration, started: Int, heard: Int}
 
 pure described(settings: Options) -> Map[Any] {
   {name: settings.name, version: settings.version}
@@ -121,7 +126,25 @@ proc fresh_id() -> Result[Str] {
   Ok(random.secure_bytes(12)?.hex())
 }
 
-proc write_child(child: ProcessHandle, message: Map[Any]) {
+proc hear(waiting: Waiting) -> Result[Waiting] {
+  Ok({...waiting, heard: time.monotonic()?})
+}
+
+proc still_waiting(waiting: Waiting) {
+  let quiet = waiting.quiet
+  return Ok(()) when quiet == null
+  let now = time.monotonic()?
+  if elapsed(waiting.heard, now) > quiet or elapsed(waiting.started, now) > waiting.longest {
+    return Err(Fault.TimedOut("the server did not answer in time"))
+  }
+
+  Ok(())
+}
+
+# A child that stops reading leaves a message cut short, so nothing more can be
+# said to it.
+proc write_child(child: ProcessHandle, message: Map[Any], patience: Waiting) {
+  var waiting = patience
   var rest = bytes.from_text(json.encode(message)? + "\n")
   while ! rest.is_empty() {
     let written = child.write_stdin(rest, timeout: slice) ?? { |problem|
@@ -130,17 +153,24 @@ proc write_child(child: ProcessHandle, message: Map[Any]) {
       0
     }
     rest = rest.slice(written, rest.len() - written)
+    if written > 0 { waiting = hear(waiting)? }
+    if let Err(problem) = still_waiting(waiting) {
+      child.cancel()
+      return Err(problem)
+    }
   }
 
   Ok(())
 }
 
 proc drain(child: ProcessHandle) {
-  loop {
+  for _ in range(16) {
     let text = child.read_stderr(65536, timeout: 0ms) ?? { |_| return Ok(()) }
     return Ok(()) when text == null
     let _ = unix.write_fd(2, text)?
   }
+
+  Ok(())
 }
 
 proc answered(connection: Connection, frame: protocol.Frame) -> Result[Map[Any]] {
@@ -180,21 +210,13 @@ proc take(connection: Connection, text: Str, waiting: Waiting) -> Result[Map[Any
   }
 }
 
-proc expired(waiting: Waiting, started: Int, heard: Int) -> Result[Bool] {
-  let now = time.monotonic()?
-  let quiet = waiting.quiet
-  return Ok(false) when quiet == null
-  Ok(elapsed(heard, now) > quiet or elapsed(started, now) > waiting.longest)
-}
-
-proc await_child(connection: Connection, child: ProcessHandle, waiting: Waiting) -> Result[Map[Any]] {
-  let started = time.monotonic()?
-  var heard = started
+proc await_child(connection: Connection, child: ProcessHandle, patience: Waiting) -> Result[Map[Any]] {
+  var waiting = patience
   loop {
+    still_waiting(waiting)
     let line = child.read_stdout_line(connection.options.max_message, timeout: slice) ?? { |problem|
       return Err(problem) unless problem is Timeout
       drain(child)
-      if expired(waiting, started, heard) { return Err(Fault.TimedOut("the server did not answer in time")) }
       continue
     }
     if line == null {
@@ -202,16 +224,17 @@ proc await_child(connection: Connection, child: ProcessHandle, waiting: Waiting)
       return Err(Fault.Closed("the server closed its output"))
     }
 
-    heard = time.monotonic()?
+    waiting = hear(waiting)?
     if let reply = take(connection, line as Str, waiting)? { return Ok(reply) }
   }
 }
 
 proc over_child(connection: Connection, child: ProcessHandle, message: Map[Any], waiting: Waiting) -> Result[Map[Any]] {
-  write_child(child, message)
+  write_child(child, message, waiting)
   let reply = await_child(connection, child, waiting)
   if reply is Err(Fault.Canceled {..}) or reply is Err(Fault.TimedOut {..}) {
-    write_child(child, protocol.notification("notifications/cancelled", {requestId: waiting.id}))
+    let brief = {...begin(connection.options, "", null)?, quiet: farewell}
+    write_child(child, protocol.notification("notifications/cancelled", {requestId: waiting.id}), brief)
   }
 
   reply
@@ -227,7 +250,7 @@ proc request_headers(connection: Connection, message: Map[Any]) -> Result[List[u
   ]
   for name in settings.headers.keys() { found += [{name, value: settings.headers.get(name)?}] }
   if method != "initialize" { found += [{name: "MCP-Protocol-Version", value: connection.revision}] }
-  if let held = oauth.token(connection.state)? { found += [{name: "Authorization", value: f"Bearer {held}"}] }
+  if let held = oauth.token(connection.tokens)? { found += [{name: "Authorization", value: f"Bearer {held}"}] }
   if connection.revision != protocol.version {
     let session = connection.state / "session"
     if session.exists() { found += [{name: "Mcp-Session-Id", value: session.read_text()?}] }
@@ -258,19 +281,18 @@ pure header(found: List[url.Header], name: Str) -> Str? {
   null
 }
 
-proc read_body(response: HttpStream, limit: Int, waiting: Waiting) -> Result[Str] {
-  let started = time.monotonic()?
-  var heard = started
+proc read_body(response: HttpStream, limit: Int, patience: Waiting) -> Result[Str] {
+  var waiting = patience
   var parts = []
   var held = 0
   loop {
+    still_waiting(waiting)
     let part = response.read(65536, timeout: slice) ?? { |problem|
       return Err(problem) unless problem is Timeout
-      if expired(waiting, started, heard) { return Err(Fault.TimedOut("the server did not finish in time")) }
       continue
     }
     return Ok(bytes.concat(parts) as Str) when part == null
-    heard = time.monotonic()?
+    waiting = hear(waiting)?
     held += part.len()
     return Err(Fault.Malformed("the response exceeds the size limit")) when held > limit
     parts += [part]
@@ -283,18 +305,18 @@ proc follow(
   connection: Connection,
   response: HttpStream,
   from: sse.Reader,
-  waiting: Waiting,
+  patience: Waiting,
   beside: List[HttpStream] = [],
 ) -> Result[Streamed] {
-  let started = time.monotonic()?
-  var heard = started
+  var waiting = patience
   var reader = from
   var aside = sse.Reader()
   loop {
+    still_waiting(waiting)
     for stream_ in beside {
       let part = stream_.read(65536, timeout: 0ms) ?? { |_| null }
       if part != null {
-        heard = time.monotonic()?
+        waiting = hear(waiting)?
         let fed = sse.feed(aside, part, connection.options.max_message)?
         aside = fed.reader
         for text in fed.messages { let _ = take(connection, text, waiting)? }
@@ -302,15 +324,11 @@ proc follow(
     }
 
     let part = response.read(65536, timeout: if beside.is_empty() { slice } else { short_slice }) ?? { |problem|
-      if problem is Timeout {
-        if expired(waiting, started, heard) { return Err(Fault.TimedOut("the server did not answer in time")) }
-        continue
-      }
-
+      continue when problem is Timeout
       return Ok({reply: null, reader: {...reader, pending: [], held: 0, data: []}})
     }
     if part == null { return Ok({reply: null, reader: {...reader, pending: [], held: 0, data: []}}) }
-    heard = time.monotonic()?
+    waiting = hear(waiting)?
     let fed = sse.feed(reader, part, connection.options.max_message)?
     reader = fed.reader
     for text in fed.messages {
@@ -328,6 +346,7 @@ proc session_stream(connection: Connection, waiting: Waiting) -> Result[List[Htt
   return Ok([]) when idle or ! (connection.state / "session").exists()
   let empty: Map[Any] = {}
   for _ in range(stream_attempts) {
+    still_waiting(waiting)
     let response = net.open({
       method: "GET",
       url: connection.url,
@@ -360,7 +379,10 @@ proc read_stream(
       return Err(Fault.Closed("the server ended the stream without an answer"))
     }
 
-    time.sleep(reader.retry_ms * 1ms)
+    let pause = if reader.retry_ms * 1ms > shortest_retry { reader.retry_ms * 1ms } else { shortest_retry }
+    let quiet = waiting.quiet
+    if quiet != null and pause > quiet { return Err(Fault.TimedOut("the server asks to wait longer than allowed")) }
+    time.sleep(pause)
     let empty: Map[Any] = {}
     let again = net.open({
       method: "GET",
@@ -368,17 +390,27 @@ proc read_stream(
       headers: request_headers(connection, empty)? + [{name: "Last-Event-ID", value: last_id}],
       redirects: 0,
       redirect_limit: "return",
+      headers_timeout: connection.options.quiet,
     })?
     if again.status != 200 { return Err(Fault.Closed("the server did not resume the stream")) }
-    streamed = follow(connection, again, reader, waiting, beside:)?
+    streamed = follow(connection, again, reader, hear(waiting)?, beside:)?
   }
 }
 
-proc over_http(connection: Connection, message: Map[Any], waiting: Waiting) -> Result[Map[Any]] {
+# A request sent to a session the server has forgotten starts a new one. The
+# request that opens a session does not, so a broken server cannot cause a loop.
+pure renewable(message: Map[Any]) -> Bool {
+  "id" in message and "method" in message and protocol.field(message, "method") != "logging/setLevel"
+}
+
+proc over_http(connection: Connection, message: Map[Any], patience: Waiting, again = false) -> Result[Map[Any]] {
   let settings = connection.options
+  let session = connection.state / "session"
+  let in_session = session.exists()
+  var waiting = patience
   let beside = session_stream(connection, waiting)?
   for attempt in range(4) {
-    let used = oauth.token(connection.state)?
+    let used = oauth.token(connection.tokens)?
     let response = net.open({
       method: "POST",
       url: connection.url,
@@ -395,15 +427,21 @@ proc over_http(connection: Connection, message: Map[Any], waiting: Waiting) -> R
       let scoped = (refused.get("error") ?? "") == "insufficient_scope"
       if login != null and attempt < 3 and (status == 401 or scoped) {
         response.close()
-        oauth.authorize(login, connection.url, connection.state, refused, used, attempt == 0)
+        oauth.authorize(login, connection.url, connection.tokens, refused, used, attempt == 0)
+        waiting = renewed(waiting)?
         continue
       }
     }
 
+    if status == 404 and in_session and ! again and renewable(message) {
+      response.close()
+      session.remove()
+      let _ = open_session(connection)?
+      return over_http(connection, message, renewed(waiting)?, again: true)
+    }
+
     if protocol.field(message, "method") == "initialize" {
-      if let session = header(response.headers, "mcp-session-id") {
-        link.publish(connection.state / "session", session)
-      }
+      if let opened = header(response.headers, "mcp-session-id") { link.publish(session, opened) }
     }
 
     let kind = (header(response.headers, "content-type") ?? "").lower()
@@ -431,13 +469,20 @@ proc exchange(connection: Connection, message: Map[Any], waiting: Waiting) -> Re
 }
 
 proc tell(connection: Connection, message: Map[Any]) {
-  if let child = connection.child { return write_child(child, message) }
-  let _ = over_http(connection, message, patience(connection.options, "", null))?
+  let waiting = begin(connection.options, "", null)?
+  if let child = connection.child { return write_child(child, message, waiting) }
+  let _ = over_http(connection, message, waiting)?
   Ok(())
 }
 
-pure patience(settings: Options, id: Str, notice: Listener?) -> Waiting {
-  {id, notice, quiet: settings.quiet, longest: settings.longest}
+proc begin(settings: Options, id: Str, notice: Listener?) -> Result[Waiting] {
+  let now = time.monotonic()?
+  Ok({id, notice, quiet: settings.quiet, longest: settings.longest, started: now, heard: now})
+}
+
+proc renewed(waiting: Waiting) -> Result[Waiting] {
+  let now = time.monotonic()?
+  Ok({...waiting, started: now, heard: now})
 }
 
 pure envelope(connection: Connection, id: Str, method: Str, params: Map[Any], notice: Listener?) -> Map[Any] {
@@ -467,7 +512,7 @@ pure fault(reply: Map[Any]) -> Error {
 
 proc once(connection: Connection, method: Str, params: Map[Any], notice: Listener?) -> Result[Map[Any]] {
   let id = fresh_id()?
-  exchange(connection, envelope(connection, id, method, params, notice), patience(connection.options, id, notice))
+  exchange(connection, envelope(connection, id, method, params, notice), begin(connection.options, id, notice)?)
 }
 
 ## Send one request and return its result, answering the server's questions on
@@ -568,14 +613,17 @@ proc negotiate(connection: Connection) -> Result[Connection] {
 
 proc prepare(settings: Options, child: ProcessHandle?, address: Str) -> Result[Connection] {
   let empty: Map[Any] = {}
-  let root = if settings.state == null { fs.tempdir()? } else { null }
-  let state = if root == null { settings.state ?? p"." } else { root.host_path()? }
-  if root == null {
-    state.mkdir()
-    state.chmod(0o700)
+  let root = fs.tempdir()?
+  let state = root.host_path()?
+  let kept = settings.state
+  let tokens = if kept == null { state } else { kept / hash.sha256(bytes.from_text(address)).hex() }
+  if kept != null {
+    tokens.mkdir()
+    kept.chmod(0o700)
+    tokens.chmod(0o700)
   }
 
-  negotiate({options: settings, revision: protocol.version, server: empty, state, root, child, url: address})
+  negotiate({options: settings, revision: protocol.version, server: empty, state, tokens, root, child, url: address})
 }
 
 ## Start a server as a child process and connect to it. The child's standard
@@ -617,13 +665,14 @@ export proc close(connection: Connection) -> Result[Unit, Error] {
       method: "DELETE",
       url: connection.url,
       headers: request_headers(connection, empty)?,
+      redirects: 0,
+      redirect_limit: "return",
       timeout: 5s,
     })
     (connection.state / "session").remove()
   }
 
-  if let root = connection.root { root.close() }
-  Ok(())
+  connection.root.close()
 }
 
 proc listing(connection: Connection, method: Str, member: Str) -> Result[List[Map[Any]]] {
@@ -728,7 +777,7 @@ export proc complete(
 ## the stream. `wanted` has the members of a subscriptions/listen filter.
 export proc listen(connection: Connection, wanted: Map[Any], notice: Listener) -> Result[Unit, Error] {
   let id = fresh_id()?
-  let waiting: Waiting = Waiting(id:, notice:, quiet: null, longest: 0ms)
+  let waiting = {...begin(connection.options, id, notice)?, quiet: null}
   let ended = if connection.revision == protocol.version {
     exchange(connection, envelope(connection, id, "subscriptions/listen", {notifications: wanted}, null), waiting)
   } else {

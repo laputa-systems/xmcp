@@ -8,8 +8,9 @@ use net
 use unix
 
 ## A connection whose response becomes an event stream with the first message.
-## `opened` is a path that exists once the stream has started.
-export type Channel = {connection: TcpConnection, opened: Path}
+## `opened` is a path that exists once the stream has started. `wanted`, when
+## given, is a path that exists until the client cancels the call.
+export type Channel = {connection: TcpConnection, opened: Path, wanted: Path? = null}
 
 ## Where a call's notifications go. Stdio carries the path that appears when
 ## the call is canceled, inside the directory that serializes writes.
@@ -62,6 +63,8 @@ export proc canceled(link: Link) -> Result[Bool, Error] {
     Detached => Ok(false)
     Stdio(marker) => marker.exists()
     Http(channel) => {
+      let wanted = channel.wanted
+      return Ok(true) when wanted != null and ! wanted.exists()
       match channel.connection.recv(1, timeout: 0ms) {
         Ok(received) => Ok(received.is_empty())
         Err(.Timeout {..}) => Ok(false)

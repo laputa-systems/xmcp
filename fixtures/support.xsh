@@ -1,5 +1,6 @@
 ##! Start fixture programs from tests.
 
+use fs
 use process
 
 ## One running fixture and the address it printed.
@@ -21,10 +22,22 @@ export proc launch(command: List[Str]) -> Result[Running, Error] {
 
 ## Start a server from this directory.
 export proc start(xsh: Path, script: Str, arguments: List[Str]) -> Result[Running, Error] {
-  launch([f"{xsh}", f"{fp"fixtures/{script}.xsh".resolve()?}", "--", @arguments])
+  launch(command(xsh, script, arguments)?)
+}
+
+## The command that runs one fixture.
+export proc command(xsh: Path, script: Str, arguments: List[Str]) -> Result[List[Str], Error] {
+  Ok([f"{xsh}", f"{fp"fixtures/{script}.xsh".resolve()?}", "--", @arguments])
 }
 
 ## The command that serves fixtures/everything.xsh over stdio.
 export proc everything(xsh: Path, state: Path) -> Result[List[Str], Error] {
-  Ok([f"{xsh}", f"{p"fixtures/everything.xsh".resolve()?}", "--", f"{state}"])
+  command(xsh, "everything", [f"{state}"])
+}
+
+## Add one line to a file that several workers write.
+export proc note(path: Path, line: Str) -> Result[Unit, Error] {
+  let turn = fs.lock(path.parent())?
+  path.write((path.read_text() ?? "") + line + "\n")
+  fs.unlock(turn)
 }

@@ -3,7 +3,6 @@
 
 use bytes
 use env
-use hash
 use json
 use mcp.client
 use mcp.oauth
@@ -129,7 +128,7 @@ proc open(
       null
     },
     state: if login {
-      home / ".local/state/xmcp" / hash.sha256(bytes.from_text(server[0])).hex()
+      home / ".local/state/xmcp"
     } else {
       null
     },

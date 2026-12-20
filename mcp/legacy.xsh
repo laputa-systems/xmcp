@@ -58,6 +58,11 @@ export proc deliver(session: Path, frame: protocol.Frame) -> Result[Unit, Error]
   link.publish(waiting, json.encode(frame.body)?)
 }
 
+## The file that exists while a call of this session is wanted.
+export pure call_path(session: Path, id: Any) -> Result[Path, Error] {
+  Ok(session / f"call-{hash.sha256(bytes.from_text(json.encode(id)?)).hex()}")
+}
+
 proc ask(session: Path, id: Str, request: Map[Any], to: link.Link) -> Result[Map[Any]] {
   let waiting = answer_path(session, id)?
   waiting.write("")

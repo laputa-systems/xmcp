@@ -89,7 +89,8 @@ is loopback unless you change it. Put a TLS proxy in front of anything that leav
 
 `http.protect(resource, issuers, verify, scopes:)` makes the server an OAuth resource server. It publishes
 the metadata clients look for and answers 401 and 403 with the challenges they act on. Your `verify` decides
-whether a token is good and must check that it was issued for this resource.
+whether a token is good and must check that it was issued for this resource. The `subject` it returns is who
+the caller is: sessions and multi-round calls belong to it.
 
 ## Call a server
 
@@ -108,7 +109,7 @@ proc main() {
 `client.connect(url, options)` does the same over HTTP. The client finds the newest revision both sides
 speak, unless `revision:` names one. Pass `answer:` with the `capabilities:` it supports to let servers ask
 questions, `notice:` to receive progress and logs, and `login:` with a private `state:` directory to sign in
-with OAuth. What a server sends is untrusted data: the client never runs, opens or obeys any of it.
+with OAuth. Tokens are kept apart for each address. What a server sends is untrusted data: the client never runs, opens or obeys any of it.
 
 A call fails with `client.Fault`: `Replied` with the server's code, `Status` for an HTTP status, `TimedOut`,
 `Canceled`, `Closed` or `Malformed`.
