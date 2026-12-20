@@ -60,7 +60,7 @@ if (mode === "http") {
     await build().connect(transport);
     return transport.handleRequest(request, response);
   });
-  http.listen(Number(port), "127.0.0.1", () => console.error("ready"));
+  http.listen(Number(port), "127.0.0.1", () => console.error(`http://127.0.0.1:${http.address().port}/mcp`));
 } else {
   await build().connect(new StdioServerTransport());
 }

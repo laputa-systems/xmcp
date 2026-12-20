@@ -1,8 +1,9 @@
 // Drive an XMCP server with the official v1 TypeScript client (2025-11-25).
-// Usage: node dev/oracle/legacy-client-against-xmcp.mjs COMMAND [ARGS...]
+// Usage: node dev/oracle/legacy-client-against-xmcp.mjs URL | COMMAND [ARGS...]
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   CreateMessageRequestSchema,
   ElicitRequestSchema,
@@ -40,7 +41,9 @@ const notified = (schema) =>
 const text = (result) => result.content[0].text;
 const call = (name, args = {}, options) => client.callTool({ name, arguments: args }, undefined, options);
 
-const transport = new StdioClientTransport({ command, args, stderr: "inherit" });
+const transport = /^https?:/.test(command)
+  ? new StreamableHTTPClientTransport(new URL(command))
+  : new StdioClientTransport({ command, args, stderr: "inherit" });
 await client.connect(transport);
 try {
   await check("initializes", () => {

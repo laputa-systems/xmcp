@@ -25,7 +25,7 @@ proc verify(claim: http.Claim) -> Result[Map[Any], Error] {
   return Err(http.Denial.Unknown("token is for another resource")) when held.get("resource")? != resource
   let scopes = held.get("scope")?.words()
   if claim.method == "tools/call" and "write" not in scopes { return Err(http.Denial.NeedsScope(scope: "write")) }
-  Ok({subject: "ada", scopes})
+  Ok({subject: held.get("subject") ?? "ada", scopes})
 }
 
 eprint --flush $resource

@@ -61,7 +61,7 @@ const [mode, port] = process.argv.slice(2);
 if (mode === "http") {
   const handler = toNodeHandler(createMcpHandler(build));
   const http = createServer((request, response) => handler(request, response));
-  http.listen(Number(port), "127.0.0.1", () => console.error("ready"));
+  http.listen(Number(port), "127.0.0.1", () => console.error(`http://127.0.0.1:${http.address().port}/mcp`));
 } else {
   serveStdio(build);
 }

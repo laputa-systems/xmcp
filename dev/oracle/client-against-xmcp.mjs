@@ -1,7 +1,7 @@
 // Drive an XMCP server with the official TypeScript client, pinned to one revision.
-// Usage: node dev/oracle/client-against-xmcp.mjs COMMAND [ARGS...]
+// Usage: node dev/oracle/client-against-xmcp.mjs URL | COMMAND [ARGS...]
 import assert from "node:assert/strict";
-import { Client } from "@modelcontextprotocol/client";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 const revision = "2026-07-28";
@@ -35,7 +35,10 @@ const check = async (name, body) => {
 const text = (result) => result.content[0].text;
 const call = (name, args = {}, options) => client.callTool({ name, arguments: args }, options);
 
-await client.connect(new StdioClientTransport({ command, args, stderr: "inherit" }));
+const transport = /^https?:/.test(command)
+  ? new StreamableHTTPClientTransport(new URL(command))
+  : new StdioClientTransport({ command, args, stderr: "inherit" });
+await client.connect(transport);
 try {
   await check("negotiates the pinned revision", () => {
     assert.equal(client.getProtocolEra(), "modern");
