@@ -1,0 +1,46 @@
+[project]
+tools = []
+jobs = 2
+
+[project.env]
+XSH_MODULE_PATH = ""
+XSH_PREPARED_CACHE = "off"
+
+[profiles.dev]
+checks = ["runtime", "fmt", "check", "lint", "stdio"]
+
+[checks.runtime]
+command = ["xsh", "dev/check-runtime.xsh"]
+level = "configuration"
+timeout = 30
+hint = "Put an externally checksum-verified XSH/xsht pair from sources.lock.json on PATH."
+
+[checks.fmt]
+needs = ["runtime"]
+command = ["xsht", "fmt", "--check", "."]
+level = "local"
+timeout = 30
+
+[checks.check]
+needs = ["runtime"]
+command = ["xsht", "check", "."]
+level = "local"
+timeout = 30
+
+[checks.lint]
+needs = ["check"]
+command = ["xsht", "lint", "."]
+level = "local"
+timeout = 30
+
+[checks.stdio]
+needs = ["check"]
+command = [
+  "xsht", "test",
+  "--exact-id", "tests/stdio.xsh::test_fixture_discovers_lists_and_calls_without_session",
+  "--exact-id", "tests/stdio.xsh::test_fixture_rejects_unsupported_version_and_invalid_args",
+  "--exact-id", "tests/stdio.xsh::test_fixture_bounds_incomplete_and_oversize_frames",
+  "--exact-id", "tests/stdio.xsh::test_client_rejects_mismatched_ids_and_nonresponses",
+]
+level = "local"
+timeout = 30
