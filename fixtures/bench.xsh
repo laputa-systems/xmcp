@@ -13,12 +13,14 @@ proc greet(call: mcp.Call) -> Result[Map[Any], Error] {
   Ok(mcp.text(f"Hello, {args.name}!"))
 }
 
-let server = mcp.server("bench", "1.0.0", tools: [mcp.tool("greet", "Greets", greet, input: json.schema(Greet))])
+pure build() -> mcp.Server {
+  mcp.server("bench", "1.0.0", tools: [mcp.tool("greet", "Greets", greet, input: json.schema(Greet))])
+}
 
 if ! args.is_empty() {
   let listener = net.listen("127.0.0.1", args[0] as Int)?
   eprint --flush f"http://127.0.0.1:{listener.port}/mcp"
-  http.serve(server, listener)
+  http.serve(build(), listener)
 } else {
-  stdio.serve(server)
+  stdio.serve(build())
 }

@@ -37,22 +37,24 @@ proc watch(since: Str) -> Result[mcp.Changes, Error] {
   Ok(mcp.Changes("1"))
 }
 
-let server = mcp.server(
-  "stubborn",
-  "1",
-  tools: [
-    mcp.tool("linger", "Runs until it is canceled", linger),
-    mcp.tool("bad_state", "Returns state of the wrong type", bad_state),
-    mcp.tool("crash", "Reads past the end of a list when it has arguments", crash),
-    mcp.tool("remember", "Asks, and returns its state", remember),
-  ],
-  watch:,
-)
+pure build() -> mcp.Server {
+  mcp.server(
+    "stubborn",
+    "1",
+    tools: [
+      mcp.tool("linger", "Runs until it is canceled", linger),
+      mcp.tool("bad_state", "Returns state of the wrong type", bad_state),
+      mcp.tool("crash", "Reads past the end of a list when it has arguments", crash),
+      mcp.tool("remember", "Asks, and returns its state", remember),
+    ],
+    watch:,
+  )
+}
 
 if args.len() > 1 {
   let listener = net.listen("127.0.0.1", args[1] as Int)?
   eprint --flush f"http://127.0.0.1:{listener.port}/mcp"
-  http.serve(server, listener, jobs: 4)
+  http.serve(build(), listener, jobs: 4)
 } else {
-  stdio.serve(server, jobs: 4, waiting: 16)
+  stdio.serve(build(), jobs: 4, waiting: 16)
 }
