@@ -2,17 +2,18 @@
 
 ## Status
 
-**Tier 2; first executable slice merged.** The modern XSH stdio fixture from
-[#2](https://github.com/laputa-systems/xmcp/pull/2) is on main. The pinned
-Buildlib dev profile passed natively on Linux x86-64 musl; see the
-[groundwork ledger](groundwork.md). This is not cross-SDK qualification.
+**Tier 2; paused after the typed stdio slice.** The bounded native fixture
+and the application-owned pure tool registry from
+[#4](https://github.com/laputa-systems/xmcp/pull/4) are the handoff baseline.
+The pinned development profile covers native Linux x86-64 musl; it does not
+establish official SDK interoperability or qualify other platforms.
 
-Keep XMCP-1 open. Prove both TypeScript interoperability directions with the
-locked dev-only SDK, and separately verify whether XSH can own a live child
-channel (stdin, stdout, separate stderr, half-close and bounded cleanup).
-Address a missing primitive in XSH, not with an XMCP shim. Advance a generic
-typed tool-registration API in parallel, demonstrated by an importing app with
-two dissimilar tools. Defer HTTP until the stdio and app interfaces settle.
+Keep XMCP-1 open. When work resumes, start with the
+[handoff](groundwork.md#handoff-2026-12-20): run both official TypeScript
+interoperability directions, and consume the upstream owned child-I/O
+capability from [XSH #896](https://github.com/laputa-systems/xsh/issues/896)
+for a persistent XSH client. Keep genuinely useful application handlers
+separate from pure wire processing. Defer HTTP, auth, legacy and extensions.
 The [Fleet Creed](https://github.com/laputa-systems/stuff/blob/main/docs/charter.md)
 governs decisions; this downstream work does not override Tier 1 XSH priorities.
 

@@ -41,6 +41,8 @@ command = [
   "--exact-id", "tests/stdio.xsh::test_fixture_rejects_unsupported_version_and_invalid_args",
   "--exact-id", "tests/stdio.xsh::test_fixture_bounds_incomplete_and_oversize_frames",
   "--exact-id", "tests/stdio.xsh::test_client_rejects_mismatched_ids_and_nonresponses",
+  "--exact-id", "tests/stdio.xsh::test_application_registers_and_serves_two_typed_tools",
+  "--exact-id", "tests/stdio.xsh::test_registry_rejects_duplicate_and_nonobject_tools",
 ]
 level = "local"
 timeout = 30

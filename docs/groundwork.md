@@ -105,3 +105,63 @@ half-close stdin and reap after final stdout/EOF. Broken pipes, blocked I/O,
 timeouts, cancellation and scope exit must have bounded cleanup. Keep finite
 reverse-direction SDK tests separate from this gate. Do not add a shell or
 foreign-language production transport.
+
+## Handoff 2026-12-20
+
+On the #4 integration with main, the digest-verified Linux x86-64 musl pair
+and the Buildlib runner above passed all five dev checks, all six named
+native stdio tests with no skips, and the real example client printed
+Hello from XSH. No hosted or cross-SDK checks ran.
+
+XMCP is paused at the typed stdio slice. The deliverable in #4 is an explicit
+application-owned registry with typed pure decode, invoke and encode
+callbacks. It advertises input/output schemas and structured results; the
+application decoder, not the schema, checks arguments. The two-tool example
+imports the library, and the default echo example remains available. Do not
+infer full JSON Schema support from the advertised metadata.
+
+### Resume in this order
+
+1. **External interoperability.** Keep the recorded source oracle
+   be37b5cdb5842d3ba256162956489f1fdc06ab3a until a replacement has an actual
+   equivalence receipt. The published official split client/server/core
+   packages at 2.6.0 (source tag fae78de4, one commit behind) are a promising
+   dev-only alternative to the monorepo. The one source change waits for
+   asynchronous client extensions before discovery; the scope without
+   extensions appears unaffected, but has not been executed. Pin the
+   runtime and the complete package closure through the usual owned
+   admission path before installing. At handoff, the owned mirror lacked
+   the exact SDK packages and several pinned dependencies, including zod,
+   OpenTelemetry API, cross-spawn, eventsource-parser and jose. The published
+   route does not require pinning a monorepo pnpm or tsdown build. Force the
+   modern protocol and assert the negotiated era. Execute the official
+   client against XMCP and the XMCP client against the official server.
+   A finite reverse probe is valid wire evidence but not persistent duplex.
+2. **Generic owned child I/O.** Track
+   [XSH #896](https://github.com/laputa-systems/xsh/issues/896). The proof
+   must exchange a dynamic second request before EOF, keep stderr separate,
+   half-close stdin explicitly, and fail/reap within a bound. Consume an
+   exact qualified XSH release. Do not add a shell or foreign-language
+   production shim.
+3. **Application SDK.** Keep the pure registry usable without filesystem
+   effects. A prototype split pure frame planning and result encoding from
+   an explicit application procedure with filesystem/error effects. On the
+   locked XSH runtime, a single native server handled six live requests
+   before EOF against a fixed FsRoot-relative source lock (64 KiB cap, no
+   client-controlled path), plus separate failure tests. That was a flattened
+   source experiment, not an integrated split-module implementation or
+   cross-SDK qualification. Rebuild that slice on top of the merged
+   registry, wire the test into Buildlib, and investigate schema derivation
+   only after a real tool shows which boilerplate is worth removing.
+
+One separate native prototype accepted string and integer request IDs and
+proved that "7" and 7 do not correlate, including an escaped Unicode ID
+in an error response. It passed seven native tests on the same pinned
+runtime; it is not part of this merge. Resume by extending the typed
+request and response ID surface without coercing numeric or string IDs.
+
+The current source remains XSH-only in production. Hosted CI, other native
+targets, official cross-SDK tests, a persistent XSH-client dialogue, and
+comparative performance are unqualified. Do not roll out a consumer based
+on this handoff. Use the pinned development profile and the real examples
+to re-establish the baseline before extending it.

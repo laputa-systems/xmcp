@@ -92,3 +92,79 @@ test test_client_rejects_mismatched_ids_and_nonresponses {
   expect_rejection(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}", 7)
   expect_rejection(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}", 7)
 }
+
+test test_application_registers_and_serves_two_typed_tools { |ctx|
+  let list = wire.request(1, "tools/list", {})?
+  let count = wire.request(2, "tools/call", {name: "text_bytes", arguments: {text: "a🦆"}})?
+  let invalid = wire.request(3, "tools/call", {name: "is_even", arguments: {value: "42"}})?
+  let missing = wire.request(4, "tools/call", {name: "echo", arguments: {text: "not registered"}})?
+  let parity = wire.request(5, "tools/call", {name: "is_even", arguments: {value: 42}})?
+  let input = bytes.from_text(f"{list}\n{count}\n{invalid}\n{missing}\n{parity}\n")
+  let app = p"example-tools.xsh".resolve()?
+  let output = run.capture --bytes --timeout=5s ${ctx.xsh_bin} $app < $input
+  assert output.status.ok
+  assert output.stderr == b""
+  let frames = output.stdout.split(b"\n")
+  assert frames.len() == 6 and frames[5] == b""
+
+  let listed = must_result(frames[0], 1)?
+  let tools = listed.get("tools")?.require(List[Map[Any]])?
+  assert tools.len() == 2
+  let count_input = tools[0].get("inputSchema")?.require(Map[Any])?
+  let count_output = tools[0].get("outputSchema")?.require(Map[Any])?
+  let parity_input = tools[1].get("inputSchema")?.require(Map[Any])?
+  let parity_output = tools[1].get("outputSchema")?.require(Map[Any])?
+  assert tools[0].get("name")? == "text_bytes"
+  assert tools[1].get("name")? == "is_even"
+  assert count_input.get("required")? == ["text"]
+  assert count_output.get("properties")? == {bytes: {type: "integer"}}
+  assert parity_input.get("properties")? == {value: {type: "integer"}}
+  assert parity_output.get("required")? == ["even"]
+
+  let counted = must_result(frames[1], 2)?
+  let count_content = counted.get("content")?.require(List[Map[Any]])?
+  let count_data = counted.get("structuredContent")?.require(Map[Any])?
+  assert count_content[0].get("text")? == "5 bytes"
+  assert count_data.get("bytes")? == 5
+  assert counted.get("isError")? == false
+  expect_error(frames[2], 3, -32602)
+  expect_error(frames[3], 4, -32602)
+  let checked = must_result(frames[4], 5)?
+  let parity_content = checked.get("content")?.require(List[Map[Any]])?
+  let parity_data = checked.get("structuredContent")?.require(Map[Any])?
+  assert parity_content[0].get("text")? == "even"
+  assert parity_data.get("even")? == true
+  assert checked.get("isError")? == false
+}
+
+pure registry_invoke(arguments: Map[Any]) -> Result[wire.ToolResult] {
+  let _ = arguments
+  Ok({text: "ok", structured: null, failed: false})
+}
+
+pure check_registry_error(tools: List[wire.Tool], expected: Str) {
+  match wire.check_tools(tools) {
+    Ok(_) => assert false, "expected invalid tool registration"
+    Err(failure) => assert failure.message == expected
+  }
+}
+
+test test_registry_rejects_duplicate_and_nonobject_tools {
+  let object_schema: Map[Any] = {type: "object"}
+  let string_schema: Map[Any] = {type: "string"}
+  let valid = wire.Tool(
+    name: "valid",
+    description: "Local fixture.",
+    input_schema: object_schema,
+    invoke: registry_invoke,
+  )
+  let invalid_schema = wire.Tool(
+    name: "invalid",
+    description: "Local fixture.",
+    input_schema: string_schema,
+    invoke: registry_invoke,
+  )
+  wire.check_tools([valid])
+  check_registry_error([valid, valid], "xmcp: empty or duplicate tool name")
+  check_registry_error([invalid_schema], "xmcp: tool input schema must describe an object")
+}
