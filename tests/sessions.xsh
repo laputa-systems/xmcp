@@ -51,6 +51,27 @@ test test_a_session_answers_only_its_owner { |ctx|
   assert ask(server.address, "POST", ada, opened.session, calling)?.status == 404
 }
 
+test test_crashing_handlers_do_not_use_up_the_workers { |ctx|
+  let server = support.start(ctx.xsh_bin, "stubborn", [f"{ctx.temp_root}", "0"])?
+  let session = ask(server.address, "POST", "t", "", opening)?.session
+  let crash = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"crash","arguments":{"past":"the end"}}}"""
+  for _ in range(6) { assert "-32603" in ask(server.address, "POST", "t", session, crash)?.body }
+  let fine = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"crash","arguments":{}}}"""
+  assert "only" in ask(server.address, "POST", "t", session, fine)?.body
+}
+
+test test_a_crashing_verifier_refuses_only_its_request { |ctx|
+  let server = support.start(ctx.xsh_bin, "protected", [f"{ctx.temp_root}", "http://127.0.0.1:1"])?
+  let broken = "b".repeat(32)?
+  let ada = "a".repeat(32)?
+  for {key, value} in {[broken]: "", [ada]: "read write"} {
+    (ctx.temp_root / key).write(json.encode({resource: server.address, scope: value})?)
+  }
+
+  assert ask(server.address, "POST", broken, "", opening)?.status == 503
+  assert ask(server.address, "POST", ada, "", opening)?.status == 200
+}
+
 test test_a_canceled_call_stops { |ctx|
   let server = support.start(ctx.xsh_bin, "stubborn", [f"{ctx.temp_root}", "0"])?
   let session = ask(server.address, "POST", "t", "", opening)?.session

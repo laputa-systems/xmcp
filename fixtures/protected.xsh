@@ -2,7 +2,8 @@
 ##!
 ##! Usage: xsh fixtures/protected.xsh -- TOKEN_DIRECTORY ISSUER
 ##!
-##! Every request needs scope "read"; calling the tool also needs "write".
+##! Every request needs scope "read"; calling the tool also needs "write". The
+##! verifier crashes on a token without a scope.
 
 use json
 use mcp
@@ -24,6 +25,7 @@ proc verify(claim: http.Claim) -> Result[Map[Any], Error] {
   let held = json.read(kept)?.require(Map[Str])?
   return Err(http.Denial.Unknown("token is for another resource")) when held.get("resource")? != resource
   let scopes = held.get("scope")?.words()
+  let _ = scopes[0]
   if claim.method == "tools/call" and "write" not in scopes { return Err(http.Denial.NeedsScope(scope: "write")) }
   Ok({subject: held.get("subject") ?? "ada", scopes})
 }

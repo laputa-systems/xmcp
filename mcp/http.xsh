@@ -383,7 +383,8 @@ proc serve_protected(settings: Settings, channel: link.Channel, exchange: Exchan
   }
 
   return respond(connection, 404, "", {}) when asked != settings.path
-  let principal = admit(gate, exchange) ?? { |problem| return refuse(connection, gate, problem) }
+  let judged = [exchange] |> par-map(jobs: 1, settle: true) { |sent| admit(gate, sent)? }
+  let principal = judged[0] ?? { |problem| return refuse(connection, gate, problem) }
   route(settings, channel, {...exchange, principal: principal})
 }
 
@@ -403,6 +404,11 @@ proc route(settings: Settings, channel: link.Channel, exchange: Exchange) -> Res
   return respond(connection, 415, "", {}) when media != "application/json"
   let frame = protocol.decode(exchange.body.utf8() ?? "")
   return respond_json(connection, 400, frame.body, {}) when frame.kind == .Refused
+  errdefer {
+    if frame.kind == .Asked {
+      finish(channel, protocol.failure(frame.id, protocol.internal_error, "Internal error"), {})
+    }
+  }
   let modern = protocol.version_key in protocol.object(frame.params, "_meta")
   if ! modern and (old or legacy.opens(frame)) { return serve_legacy(settings, channel, exchange, frame) }
   match frame.kind {
@@ -427,6 +433,10 @@ proc serve_connection(settings: Settings, connection: TcpConnection, marker: Pat
 proc work(settings: Settings, listener: TcpListener, worker: Int) {
   let marker = settings.state / f"worker-{worker}"
   let stream_ = settings.state / "streams" / marker.name()
+  defer {
+    marker.remove()
+    stream_.remove()
+  }
   loop {
     let connection = listener.accept()?
     if let Err(problem) = serve_connection(settings, connection, marker) { eprint --flush f"mcp: {problem.message}" }
@@ -454,10 +464,15 @@ export proc serve(
     (state / "streams").mkdir()
     (state / "sessions").mkdir()
     let settings = Settings(registry:, state:, path:, hosts:, max_body:, streams: jobs / 2, gate:)
-    range(jobs) |> par-map(jobs:) { |worker|
-      work(settings, listener, worker)
-      worker
-    } |> each { |_| () }
+    let first = [worker for worker in range(jobs)]
+    let queue = first.to_queue()
+    var started = jobs
+    for ended in queue |> par-map(jobs:, settle: true) { |worker| work(settings, listener, worker) } {
+      if let Ok(closed) = ended { return closed }
+      if let Err(problem) = ended { eprint --flush f"mcp: a handler crashed: {problem.message}" }
+      queue.push(started)
+      started += 1
+    }
   }?
   Ok(())
 }

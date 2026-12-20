@@ -73,6 +73,16 @@ test test_a_failing_handler_fails_only_its_own_call { |ctx|
   }
 }
 
+test test_a_crashing_handler_ends_only_its_call { |ctx|
+  let crash: Map[Any] = {name: "crash", arguments: {past: "the end"}}
+  let input = [asked(n, "tools/call", crash)? for n in range(6)].join("\n") + f"\n{asked(6, "tools/call", {name: "crash"})?}\n"
+  let found = replies(ctx.xsh_bin, ctx.temp_root, input, script: "stubborn")?
+  assert found.len() == 7
+  for reply in found {
+    if reply.get("id")? == 6 { assert "result" in reply } else { assert code(reply)? == protocol.internal_error }
+  }
+}
+
 test test_end_of_input_stops_running_calls_and_still_answers { |ctx|
   let input = f"{asked(1, "tools/call", {name: "linger"})?}\n"
   let found = replies(ctx.xsh_bin, ctx.temp_root, input, script: "stubborn")?

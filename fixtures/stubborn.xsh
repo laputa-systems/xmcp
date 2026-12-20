@@ -22,6 +22,10 @@ proc bad_state(call: mcp.Call) -> Result[Map[Any], Error] {
   Ok({resultType: "input_required", requestState: 7})
 }
 
+proc crash(call: mcp.Call) -> Result[Map[Any], Error] {
+  Ok(mcp.text(["only"][call.args.len()]))
+}
+
 proc remember(call: mcp.Call) -> Result[Map[Any], Error] {
   if let state = call.state { return Ok(mcp.text(state)) }
   let form = mcp.elicit("Continue?", {type: "object", properties: {ok: {type: "boolean"}}})
@@ -40,6 +44,7 @@ pure build() -> mcp.Server {
     tools: [
       mcp.tool("linger", "Runs until it is canceled", linger),
       mcp.tool("bad_state", "Returns state of the wrong type", bad_state),
+      mcp.tool("crash", "Reads past the end of a list when it has arguments", crash),
       mcp.tool("remember", "Asks, and returns its state", remember),
     ],
     watch:,

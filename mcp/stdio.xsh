@@ -66,7 +66,10 @@ proc perform(settings: Settings, work: Work) -> Result[Done] {
   match work.task {
     Read => read_frames(work.rest, settings.max_frame)
     Follow => {
-      if let Err(problem) = legacy.follow(settings.registry, settings.session, to) {
+      let ended = [to] |> par-map(jobs: 1, settle: true) { |out|
+        legacy.follow(settings.registry, settings.session, out)?
+      }
+      if let Err(problem) = ended[0] {
         eprint --flush f"mcp: {problem.message}"
       }
 
@@ -75,7 +78,8 @@ proc perform(settings: Settings, work: Work) -> Result[Done] {
     Perform => {
       if let request = work.request {
         return Ok(Done(key: work.key)) when unwanted(work.marker)
-        let reply = reply_to(settings, request, to)?
+        let replies = [request] |> par-map(jobs: 1, settle: true) { |asked| reply_to(settings, asked, to)? }
+        let reply = replies[0] ?? { protocol.failure(request.id, protocol.internal_error, .message) }
         if ! unwanted(work.marker) { link.send(to, reply) }
       }
 
