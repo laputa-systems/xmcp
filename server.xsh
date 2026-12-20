@@ -24,6 +24,7 @@ proc serve() {
       }
       return
     }
+
     let pieces = chunk.split(b"\n")
     for index in range(0, pieces.len()) {
       let piece = pieces[index]
@@ -31,6 +32,7 @@ proc serve() {
         io.write_stderr("xmcp: stdio frame exceeds 65536 bytes\n")
         exit 1
       }
+
       pending = bytes.concat([pending, piece])
       if index + 1 != pieces.len() {
         emit(pending)

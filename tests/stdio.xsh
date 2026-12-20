@@ -9,6 +9,7 @@ pure must_result(frame: Bytes, id: Int) -> Result[Map[Any]] {
   if let result = parsed.result {
     return Ok(result)
   }
+
   Err(error.failure("expected a result"))
 }
 
@@ -18,6 +19,7 @@ pure expect_error(frame: Bytes, id: Int, code: Int) -> Result[Unit] {
     assert remote.get("code")? == code
     return
   }
+
   Err(error.failure("expected an RPC error"))
 }
 
@@ -65,12 +67,12 @@ test test_fixture_bounds_incomplete_and_oversize_frames { |ctx|
   let script = p"server.xsh".resolve()?
   let incomplete = b"{"
   let short = run.capture --bytes --accept=[0, 1] --timeout=5s ${ctx.xsh_bin} $script < $incomplete
-  assert !short.status.ok
+  assert ! short.status.ok
   assert short.stdout == b""
   assert short.stderr == b"xmcp: incomplete stdio frame\n"
   let oversized = bytes.zero(65537)?
   let large = run.capture --bytes --accept=[0, 1] --timeout=5s ${ctx.xsh_bin} $script < $oversized
-  assert !large.status.ok
+  assert ! large.status.ok
   assert large.stdout == b""
   assert large.stderr == b"xmcp: stdio frame exceeds 65536 bytes\n"
 }
@@ -78,7 +80,7 @@ test test_fixture_bounds_incomplete_and_oversize_frames { |ctx|
 pure expect_rejection(frame: Bytes, id: Int) {
   match client.response(frame, id) {
     Err(_) => {}
-    Ok(_) => { assert false, "malformed response accepted" }
+    Ok(_) => assert false, "malformed response accepted"
   }
 }
 

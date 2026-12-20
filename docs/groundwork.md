@@ -31,8 +31,14 @@ legacy initialize refusal and clean EOF. Oversize and incomplete input each exit
 without stdout. This isolates language and wire behavior; it is not a receipt
 for the repository's multi-file formatting, lint or native test admission.
 
-Next: qualify the exact files and Buildlib profile on native Linux x86-64;
-materialize the locked TS comparator from an approved dev runtime and run both
+The exact multi-file candidate was then checked natively on Linux x86-64
+with the locked musl binaries. Runtime admission, formatting, check and lint
+passed (zero lint findings and one note on retaining independent test
+deadlines). The four named stdio tests passed, without skips. The real example
+client exercised its local server and printed `Hello from XSH`. This invokes
+the profile's commands directly; the Buildlib profile runner was not used.
+
+Next: run the profile through an admitted Buildlib runner, then materialize the locked TS comparator from an approved dev runtime and run both
 directions over local stdio before closing XMCP-1. Inspect the current XSH
 API for a cross-platform, bounded, bidirectional child channel. The first pin
 has byte stdin for finite child captures and explicit fd reads and writes; this

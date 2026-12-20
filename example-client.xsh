@@ -10,6 +10,7 @@ pure result(frame: Bytes, id: Int) -> Result[Map[Any]] {
   if let body = received.result {
     return Ok(body)
   }
+
   Err(error.failure("xmcp: fixture returned an RPC error"))
 }
 
