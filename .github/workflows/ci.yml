@@ -15,6 +15,10 @@ env:
   XSH_MODULE_PATH: ""
   XSH_PREPARED_CACHE: "off"
 
+defaults:
+  run:
+    shell: bash -euo pipefail {0}
+
 jobs:
   native:
     name: native (${{ matrix.os }})

@@ -18,6 +18,10 @@ integrity hash.
 | JSON Schema | [JSON-Schema-Test-Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite), 2020-12 and draft-07 |
 | XSH | The release in [sources.lock.json](../sources.lock.json) |
 
+The campaign first recorded SDK source revision `be37b5cd`. The published 2.6.0 packages are used instead
+because they are equivalent here: their tag `fae78de4` is the parent of that commit, and the one commit between
+them makes a client wait for extensions it registered before probing. The clients here register none.
+
 ## Run it
 
 ```sh
