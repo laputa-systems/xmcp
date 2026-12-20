@@ -31,8 +31,8 @@ const max_pages = 10000
 
 ## Failures of a call. `Replied` is the server's own error response.
 export error Fault =
-  Replied(code: Int, reason: Str, data: Any) |
-  Status(code: Int, reason: Str) |
+  Replied(code: Int, message: Str, data: Any) |
+  Status(code: Int, message: Str) |
   TimedOut |
   Canceled |
   Closed |
@@ -418,10 +418,10 @@ proc over_http(connection: Connection, message: Map[Any], waiting: Waiting) -> R
       if frame.kind == .Answered and (status == 200 or "error" in frame.body) { return Ok(frame.body) }
     }
 
-    return Err(Fault.Status(code: status, reason: f"the server answered HTTP {status}"))
+    return Err(Fault.Status(code: status, message: f"the server answered HTTP {status}"))
   }
 
-  Err(Fault.Status(code: 403, reason: "the server keeps refusing this authorization"))
+  Err(Fault.Status(code: 403, message: "the server keeps refusing this authorization"))
 }
 
 proc exchange(connection: Connection, message: Map[Any], waiting: Waiting) -> Result[Map[Any]] {
@@ -461,7 +461,7 @@ pure fault(reply: Map[Any]) -> Error {
   Fault.Replied(
     code: protocol.field(problem, "code").require(Int) ?? protocol.internal_error,
     data: protocol.field(problem, "data"),
-    reason: protocol.field(problem, "message").require(Str) ?? "the server reported an error",
+    message: protocol.field(problem, "message").require(Str) ?? "the server reported an error",
   )
 }
 
@@ -757,7 +757,7 @@ proc listen_session(connection: Connection, waiting: Waiting) -> Result[Map[Any]
     redirect_limit: "return",
   })?
   if response.status != 200 {
-    return Err(Fault.Status(code: response.status, reason: "the server has no event stream"))
+    return Err(Fault.Status(code: response.status, message: "the server has no event stream"))
   }
 
   let ended = follow(connection, response, sse.Reader(), waiting)?
