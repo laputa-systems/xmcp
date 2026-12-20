@@ -65,6 +65,10 @@ silent pass.
 The read-only fleet workload is `examples/pins.xsh`, which answers from the `sources.lock.json` files of real
 checkouts: it listed 12 projects and 1,747 pinned inputs under `~/repos/laputa-systems`.
 
+The release archive installs offline. In an Alpine container without a network, Node.js or Python, the archive and
+the pinned `xsh` served and called tools over stdio and HTTP. On macOS the same held over stdio with the network
+denied.
+
 Not tried: a public network, a real authorization server, and the browser step of `--login` with a person.
 
 ## Performance

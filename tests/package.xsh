@@ -21,9 +21,17 @@ test test_archive_is_reproducible_and_runs_from_anywhere { |ctx|
   let installed = home / "xmcp"
   fp"{elsewhere}/server.xsh".write((installed / "examples/greeter.xsh").read_text()?)
   cd (elsewhere) {
-    env ({XSH_MODULE_PATH: installed}) {
+    env ({XSH_MODULE_PATH: ""}) {
       let told = run.capture --text --timeout=30s $xsh (installed / "xmcp.xsh") --version
+      assert told.status.exited_with(0), told.stderr
       assert told.stdout == f"xmcp 0.1.0 (git {revision})\n"
+      let listed = run.capture --text --timeout=30s $xsh (installed / "xmcp.xsh") tools -- \
+        $xsh (installed / "examples/pins.xsh") $installed
+      assert listed.status.exited_with(0), listed.stderr
+      assert "verify_file" in listed.stdout
+    }
+
+    env ({XSH_MODULE_PATH: installed}) {
       let greeted = run.capture --text --timeout=30s $xsh (installed / "xmcp.xsh") call greet "{\"name\":\"Ada\"}" -- \
         $xsh server.xsh
       assert greeted.status.exited_with(0), greeted.stderr
