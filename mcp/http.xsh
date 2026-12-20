@@ -229,16 +229,16 @@ proc finish(channel: link.Channel, reply: Map[Any], extra: Map[Str]) {
   respond_json(channel.connection, status_of(reply), reply, extra)
 }
 
-# Open streams hold their workers, so they may take only some of them.
-proc stream_slot(settings: Settings, channel: link.Channel) -> Result[Path?] {
+# Open streams hold their workers, so they may take only some of them. A worker
+# gives its claim back when its connection ends.
+proc claim_stream(settings: Settings, channel: link.Channel) -> Result[Bool] {
   let streams = settings.state / "streams"
   let turn = fs.lock(streams)?
   let open = fs.children(streams)? |> count()
-  let slot = streams / channel.opened.name()
   let free = open < settings.streams
-  if free { slot.write("") }
+  if free { (streams / channel.opened.name()).write("") }
   fs.unlock(turn)
-  if free { Ok(slot) } else { Ok(null) }
+  Ok(free)
 }
 
 proc busy(connection: TcpConnection) {
@@ -258,9 +258,7 @@ proc serve_modern(settings: Settings, channel: link.Channel, exchange: Exchange,
     )
   }
 
-  let slot = stream_slot(settings, channel)?
-  return busy(channel.connection) when slot == null
-  defer { slot.remove() }
+  return busy(channel.connection) unless claim_stream(settings, channel)
   finish(channel, dispatch.answer(settings.registry, request, .Http(channel), principal: exchange.principal)?, {})
 }
 
@@ -316,9 +314,7 @@ proc serve_legacy(settings: Settings, channel: link.Channel, exchange: Exchange,
     return respond(connection, 202, "", {})
   }
 
-  let slot = stream_slot(settings, channel)?
-  return busy(connection) when slot == null
-  defer { slot.remove() }
+  return busy(connection) unless claim_stream(settings, channel)
   link.open(channel)
   legacy.follow(settings.registry, session, .Http(channel))
   channel.opened.remove()
@@ -363,7 +359,10 @@ proc admit(gate: Gate, exchange: Exchange) -> Result[Map[Any]] {
   let frame = protocol.decode(exchange.body.utf8() ?? "")
   let name = headers.target(frame.method, frame.params) ?? ""
   let verify = gate.verify
-  verify(Claim(token: sent[1], method: frame.method, name:))
+  let principal = verify(Claim(token: sent[1], method: frame.method, name:))?
+  let subject = protocol.field(principal, "subject").require(Str) ?? ""
+  return Err(error.failure("the verifier returned a principal without a subject")) when subject == ""
+  Ok(principal)
 }
 
 proc publish(connection: TcpConnection, gate: Gate) {
@@ -427,10 +426,12 @@ proc serve_connection(settings: Settings, connection: TcpConnection, marker: Pat
 
 proc work(settings: Settings, listener: TcpListener, worker: Int) {
   let marker = settings.state / f"worker-{worker}"
+  let stream_ = settings.state / "streams" / marker.name()
   loop {
     let connection = listener.accept()?
     if let Err(problem) = serve_connection(settings, connection, marker) { eprint --flush f"mcp: {problem.message}" }
     marker.remove()
+    stream_.remove()
     let _ = connection.close()
   }
 }

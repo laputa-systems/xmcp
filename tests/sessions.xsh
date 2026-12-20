@@ -43,6 +43,8 @@ test test_a_session_answers_only_its_owner { |ctx|
     assert ask(server.address, method, eve, opened.session, calling)?.status == 404
   }
 
+  fp"{tokens}/{"b".repeat(32)?}".write(json.encode({subject: "", resource: server.address, scope: "read write"})?)
+  assert ask(server.address, "POST", "b".repeat(32)?, "", opening)?.status == 503
   assert ask(server.address, "POST", "f".repeat(32)?, opened.session, calling)?.status == 401
   assert ask(server.address, "POST", ada, "0".repeat(64)?, calling)?.status == 404
   assert ask(server.address, "DELETE", ada, opened.session, "")?.status == 200

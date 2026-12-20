@@ -1,10 +1,12 @@
 ##! XMCP's client against XMCP's server, over real processes and sockets.
 
 use fixtures.support
+use json
 use mcp.client
 use mcp.protocol
 use mcp.url
 use net
+use time
 
 proc answer(request: Map[Any]) -> Result[Map[Any], Error] {
   match request.get("method")? {
@@ -93,4 +95,29 @@ test test_http_refuses_what_it_must { |ctx|
   assert status(address, "POST", [json_type, {name: "Host", value: "evil.example"}], b"{}")? == 403
   assert status(address, "POST", [json_type, {name: "Origin", value: "https://evil.example"}], b"{}")? == 403
   assert status(address.replace("/mcp", with: "/other"), "POST", [json_type], b"{}")? == 404
+}
+
+proc think(request: Map[Any]) [fs, net, process, env, time, error, io] -> Result[Map[Any], Error] {
+  time.sleep(1500ms)
+  Ok(client.accept(request, {response: "yes"}))
+}
+
+test test_the_time_an_answer_takes_is_not_the_servers { |ctx|
+  let options = client.options(
+    "tests",
+    "1",
+    capabilities: {elicitation: {}},
+    answer: think,
+    revision: "2025-11-25",
+    quiet: 1s,
+    longest: 1200ms,
+  )
+  let server = support.start(ctx.xsh_bin, "everything", [f"{ctx.temp_root}", "0"])?
+  for connection in [
+    client.start(support.everything(ctx.xsh_bin, ctx.temp_root)?, options)?,
+    client.connect(server.address, options)?,
+  ] {
+    assert "yes" in json.encode(client.call(connection, "test_elicitation", {message: "?"})?)?
+    client.close(connection)
+  }
 }

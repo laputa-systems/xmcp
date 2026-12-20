@@ -4,7 +4,7 @@ use json
 use mcp.schema
 
 pure issues(declared: Str, value: Any) -> Result[List[Str]] {
-  Ok(schema.violations(schema.check(json.decode(declared)?.require()?)?, value))
+  schema.violations(schema.check(json.decode(declared)?.require()?)?, value)
 }
 
 pure refuses(declared: Str) -> Result[Bool] {
@@ -43,11 +43,14 @@ test test_deep_schemas_are_refused {
 
 test test_hostile_schemas_end_in_a_refusal {
   let loops = """{"allOf":[{"$ref":"#"},{"$ref":"#"}]}"""
-  assert issues(loops, 1)? == ["value: validation takes too much work"]
+  assert issues(loops, 1) is Err(_)
   let doubles = """{"not":{"allOf":[{"properties":{"x":{"$ref":"#/not"}}},{"properties":{"x":{"$ref":"#/not"}}}]}}"""
   var nested: Map[Any] = {}
   for _ in range(40) { nested = {x: nested} }
-  assert issues(doubles, nested)? == ["value: validation takes too much work"]
+  assert issues(doubles, nested) is Err(_)
+  let wide = {[f"k{i}"]: i for i in range(5000)}
+  let repeated = [{minProperties: 0} for _ in range(4000)]
+  assert issues(json.encode({allOf: repeated})?, wide)? == []
 }
 
 test test_references_lead_only_to_checked_schemas {
@@ -67,4 +70,13 @@ test test_unique_items_compare_by_value_in_bounded_time {
     unique,
     json.decode("""[1,"1",[1],["1"],{"1":1},true,null,"null",9007199254740992,9007199254740993]""")?,
   )? == []
+}
+
+test test_large_plain_values_are_accepted {
+  let declared = """{"items":{"type":"object","required":["a","b","c"],"properties":{"a":{"type":"number"},"b":{"type":"number"},"c":{"type":"number"}}}}"""
+  let row = {a: 1, b: 2, c: 3}
+  let rows: List[Any] = [row for _ in range(10000)]
+  assert issues(declared, rows)? == []
+  let close: List[Any] = [9000000000000000000 + i for i in range(5000)]
+  assert issues("""{"uniqueItems":true}""", close)? == []
 }

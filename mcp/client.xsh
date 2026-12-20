@@ -130,6 +130,16 @@ proc hear(waiting: Waiting) -> Result[Waiting] {
   Ok({...waiting, heard: time.monotonic()?})
 }
 
+type Taken = {reply: Map[Any]?, waiting: Waiting}
+
+# Handles one message. The time the caller's own callbacks take is not waiting.
+proc handle(connection: Connection, text: Str, waiting: Waiting) -> Result[Taken] {
+  let before = time.monotonic()?
+  let reply = take(connection, text, waiting)?
+  let now = time.monotonic()?
+  Ok({reply, waiting: {...waiting, started: waiting.started + now - before, heard: now}})
+}
+
 proc still_waiting(waiting: Waiting) {
   let quiet = waiting.quiet
   return Ok(()) when quiet == null
@@ -224,8 +234,9 @@ proc await_child(connection: Connection, child: ProcessHandle, patience: Waiting
       return Err(Fault.Closed("the server closed its output"))
     }
 
-    waiting = hear(waiting)?
-    if let reply = take(connection, line as Str, waiting)? { return Ok(reply) }
+    let taken = handle(connection, line as Str, waiting)?
+    if let reply = taken.reply { return Ok(reply) }
+    waiting = taken.waiting
   }
 }
 
@@ -299,7 +310,7 @@ proc read_body(response: HttpStream, limit: Int, patience: Waiting) -> Result[St
   }
 }
 
-type Streamed = {reply: Map[Any]?, reader: sse.Reader}
+type Streamed = {reply: Map[Any]?, reader: sse.Reader, waiting: Waiting}
 
 proc follow(
   connection: Connection,
@@ -319,20 +330,22 @@ proc follow(
         waiting = hear(waiting)?
         let fed = sse.feed(aside, part, connection.options.max_message)?
         aside = fed.reader
-        for text in fed.messages { let _ = take(connection, text, waiting)? }
+        for text in fed.messages { waiting = handle(connection, text, waiting)?.waiting }
       }
     }
 
     let part = response.read(65536, timeout: if beside.is_empty() { slice } else { short_slice }) ?? { |problem|
       continue when problem is Timeout
-      return Ok({reply: null, reader: {...reader, pending: [], held: 0, data: []}})
+      return Ok({reply: null, reader: {...reader, pending: [], held: 0, data: []}, waiting})
     }
-    if part == null { return Ok({reply: null, reader: {...reader, pending: [], held: 0, data: []}}) }
+    if part == null { return Ok({reply: null, reader: {...reader, pending: [], held: 0, data: []}, waiting}) }
     waiting = hear(waiting)?
     let fed = sse.feed(reader, part, connection.options.max_message)?
     reader = fed.reader
     for text in fed.messages {
-      if let reply = take(connection, text, waiting)? { return Ok({reply, reader}) }
+      let taken = handle(connection, text, waiting)?
+      if let reply = taken.reply { return Ok({reply, reader, waiting}) }
+      waiting = taken.waiting
     }
   }
 }
@@ -393,7 +406,7 @@ proc read_stream(
       headers_timeout: connection.options.quiet,
     })?
     if again.status != 200 { return Err(Fault.Closed("the server did not resume the stream")) }
-    streamed = follow(connection, again, reader, hear(waiting)?, beside:)?
+    streamed = follow(connection, again, reader, hear(streamed.waiting)?, beside:)?
   }
 }
 
@@ -420,6 +433,7 @@ proc over_http(connection: Connection, message: Map[Any], patience: Waiting, aga
       redirect_limit: "return",
       headers_timeout: settings.quiet,
     })?
+    waiting = hear(waiting)?
     let status = response.status
     let login = settings.login
     if status == 401 or status == 403 {
@@ -647,10 +661,11 @@ export proc connect(address: Str, options: Options) -> Result[Connection, Error]
 ## End a connection and whatever it started.
 export proc close(connection: Connection) -> Result[Unit, Error] {
   if let child = connection.child {
-    child.close_stdin()
+    let _ = child.close_stdin()
     let started = time.monotonic()?
     while elapsed(started, time.monotonic()?) < 2s {
-      let rest = child.read_stdout(65536, timeout: slice) ?? { |_|
+      let rest = child.read_stdout(65536, timeout: slice) ?? { |problem|
+        break unless problem is Timeout
         drain(child)
         continue
       }
@@ -742,7 +757,7 @@ export proc call(
   if known != null and "outputSchema" in known and protocol.field(result, "isError") != true {
     if "structuredContent" not in result { return Err(Fault.Malformed(f"{name} returned no structured content")) }
     let checked = schema.check(protocol.object(known, "outputSchema"))?
-    let broken = schema.violations(checked, result.get("structuredContent")?)
+    let broken = schema.violations(checked, result.get("structuredContent")?)?
     if ! broken.is_empty() { return Err(Fault.Malformed(f"{name} broke its output schema: {broken[0]}")) }
   }
 

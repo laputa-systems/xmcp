@@ -263,17 +263,17 @@ pure refusal(id: Any, outcome: Result[Map[Any], Error]) -> Map[Any]? {
   }
 }
 
-pure broken_output(registry: Registry, name: Str, body: Map[Any]) -> List[Str] {
-  return [] when name not in registry.outputs
-  return [] when protocol.field(body, "isError") == true or protocol.field(body, "resultType") == "input_required"
-  return ["value: missing structuredContent"] when "structuredContent" not in body
+pure broken_output(registry: Registry, name: Str, body: Map[Any]) -> Result[List[Str]] {
+  return Ok([]) when name not in registry.outputs
+  return Ok([]) when protocol.field(body, "isError") == true or protocol.field(body, "resultType") == "input_required"
+  return Ok(["value: missing structuredContent"]) when "structuredContent" not in body
   schema.violations(registry.outputs.get(name)?, protocol.field(body, "structuredContent"))
 }
 
 proc call_tool(registry: Registry, request: protocol.Frame, call: mcp.Call) -> Result[Map[Any]] {
   for tool in registry.server.tools {
     guard tool.name == call.name else { continue }
-    let wrong = schema.violations(registry.inputs.get(call.name)?, call.args)
+    let wrong = schema.violations(registry.inputs.get(call.name)?, call.args)?
     if ! wrong.is_empty() {
       return Ok(complete(registry, request.id, mcp.failed(f"Invalid arguments: {wrong.join("; ")}")))
     }
@@ -282,7 +282,7 @@ proc call_tool(registry: Registry, request: protocol.Frame, call: mcp.Call) -> R
     let outcome = handler(call)
     if let refused = refusal(request.id, outcome) { return Ok(refused) }
     let body = outcome ?? { return Ok(complete(registry, request.id, mcp.failed(.message))) }
-    let broken = broken_output(registry, call.name, body)
+    let broken = broken_output(registry, call.name, body)?
     if ! broken.is_empty() {
       let detail = f"Tool {call.name} broke its output schema: {broken.join("; ")}"
       return Ok(protocol.failure(request.id, protocol.internal_error, detail))

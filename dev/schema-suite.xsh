@@ -50,7 +50,7 @@ for entry in fs.children(fp"{args[0]}")? |> sort-by .name {
     }
 
     for example in case.tests {
-      let found = schema.violations(checked, example.data)
+      let found = schema.violations(checked, example.data)?
       if found.is_empty() == example.valid {
         passed += 1
       } else {
