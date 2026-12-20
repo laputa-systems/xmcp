@@ -5,7 +5,7 @@ The [parity ledger](parity.md) maps each feature to these checks.
 
 ## References
 
-Node.js and these packages are for development only. `dev/oracle/package-lock.json` pins the closure by
+Node.js and these packages are for development only. `dev/oracle/pnpm-lock.yaml` pins the closure by
 integrity hash.
 
 | Role | Version |
@@ -27,7 +27,7 @@ them makes a client wait for extensions it registered before probing. The client
 ```sh
 export PATH="$(dev/acquire):$PATH" XSH_PREPARED_CACHE=off
 xsht test                                        # native tests, no Node.js
-npm ci --prefix dev/oracle
+pnpm --dir dev/oracle install --frozen-lockfile
 xsh dev/qualify.xsh                              # both SDKs and the conformance suite
 xsh dev/schema-suite.xsh -- JSON-Schema-Test-Suite/validation/tests 2020
 node dev/oracle/bench.mjs > bench.json           # comparison with the official v2 server

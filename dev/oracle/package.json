@@ -2,6 +2,7 @@
   "name": "xmcp-oracle",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.21.0",
   "description": "Development-only MCP reference peers. Never a production dependency.",
   "dependencies": {
     "@modelcontextprotocol/client": "2.6.0",

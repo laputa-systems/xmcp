@@ -1,6 +1,6 @@
 ##! Run the official SDKs and the conformance suite against XMCP, both ways.
 ##!
-##!   npm ci --prefix dev/oracle --ignore-scripts
+##!   pnpm --dir dev/oracle install --frozen-lockfile
 ##!   xsh dev/qualify.xsh
 ##!
 ##! Node.js runs only the reference peers. Exits 1 when anything fails.
