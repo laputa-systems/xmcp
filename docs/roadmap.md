@@ -2,9 +2,9 @@
 
 ## Status
 
-**Tier 2, campaign `xmcp-core`.** The SDK, the HTTP transport, authorization, the 2025-11-25 adapter and the
-command line are implemented and pass the official SDKs and conformance suites on macOS arm64. See the
-[parity ledger](parity.md) and the [qualification record](qualification.md).
+**Tier 2, campaign `xmcp-core`.** The SDK, both transports, authorization, the 2025-11-25 adapter and the
+command line are complete. They pass the official SDKs and conformance suites on macOS arm64, Linux arm64 and
+Linux x86-64. See the [parity ledger](parity.md) and the [qualification record](qualification.md#last-run).
 
 The [Fleet Creed](https://github.com/laputa-systems/stuff/blob/main/docs/charter.md) governs decisions. This
 work does not divert Tier 1 XSH priorities.
@@ -26,13 +26,11 @@ it was sent, exposes a tool nobody registered, or migrates a consumer by itself.
 
 ## Open work
 
-1. **Consume an XSH release.** The code needs [xsh#903](https://github.com/laputa-systems/xsh/issues/903)
-   (listeners shared by workers, streaming responses, request heads, HMAC, secure random) and
-   [xsh#904](https://github.com/laputa-systems/xsh/issues/904) (`json.schema`). Both are in review. When a
-   release carries them, pin it in `sources.lock.json`, pass CI on all three hosts, and merge.
-2. **Publish a release archive** with its source revision stamped in, and test an offline install from it.
-3. **Adopt it.** The first candidate is the mail server in `joshuarli/usr`, below. That change needs its
-   owner's approval.
+**Adopt it in a real server.** The first candidate is the mail server in `joshuarli/usr`, below. That change
+needs its owner's approval.
+
+Every green commit on main publishes an archive as the pre-release `release-<commit>`. To use one, unpack it
+next to the XSH release its `sources.lock.json` pins. Nothing else is needed.
 
 ## Where the fleet uses MCP
 
