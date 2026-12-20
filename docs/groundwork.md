@@ -35,11 +35,26 @@ The exact multi-file candidate was then checked natively on Linux x86-64
 with the locked musl binaries. Runtime admission, formatting, check and lint
 passed (zero lint findings and one note on retaining independent test
 deadlines). The four named stdio tests passed, without skips. The real example
-client exercised its local server and printed `Hello from XSH`. This invokes
-the profile's commands directly; the Buildlib profile runner was not used.
+client exercised its local server and printed `Hello from XSH`. Those initial commands were invoked directly. A separate Buildlib run then
+verified merged main `4a0c24107fc90db6e9d0a1f03f801970121bac2e`
+on Linux x86-64 musl with the locked XSH pair and the
+[Buildlib runner release](https://github.com/laputa-systems/buildlib/releases/tag/release-7e4ac4b5bb2befca002e2af178f3319c637d27a1).
+The runner ZIP SHA-256 was
+`e7ac82d06ef216b5498212bfa74534119ee139e87c37be4ce9de5250abda889b`.
+From the XMCP checkout, run:
 
-Next: run the profile through an admitted Buildlib runner, then materialize the locked TS comparator from an approved dev runtime and run both
-directions over local stdio before closing XMCP-1. Inspect the current XSH
+```sh
+XSH_MODULE_PATH='' XSH_PREPARED_CACHE=off xsh /path/to/buildlib.xsh check dev --json
+```
+
+That command returned exit 0, `ready: true` and five passed checks:
+runtime admission, fmt, check, lint and stdio. The current stdio check selects
+four exact tests and fails on skips. This is not hosted CI or a qualification
+result for macOS or Linux arm64.
+
+Next: use the verified Buildlib profile for hosted checks, and materialize the
+locked TS comparator from an approved dev runtime. Run both directions over
+local stdio before closing XMCP-1. Inspect the current XSH
 API for a cross-platform, bounded, bidirectional child channel. The first pin
 has byte stdin for finite child captures and explicit fd reads and writes; this
 slice has not established an owned duplex spawn API. Do not use a shell shim
@@ -72,3 +87,21 @@ client, and server packages so their ESM stdio entry points are present.
 
 Neither direction has been executed; the provider inputs above are still
 required. The local native XSH fixture does not substitute for this gate.
+
+## Native child I/O prerequisite
+
+On the locked Linux x86-64 runtime, a plain owned child spawned and waited
+successfully. Its `ProcessHandle` does not expose incremental stdin, separate
+stdout/stderr streams, or stdin half-close; probes for those methods were
+rejected by the XSH checker. The live
+[XSH process contract](https://github.com/laputa-systems/xsh/blob/2608423fc1cfdc15974f9bc18dd0e9e65dcab843/docs/SPEC.md#117-spawn-wait-and-cancel)
+also does not document those capabilities. `run.stream` is stdout-only;
+`run.capture` accepts finite predetermined input. Neither is a persistent
+request/response transport.
+
+A native acceptance case should send a request, consume its reply before
+sending the next request on the same child, drain stderr separately, then
+half-close stdin and reap after final stdout/EOF. Broken pipes, blocked I/O,
+timeouts, cancellation and scope exit must have bounded cleanup. Keep finite
+reverse-direction SDK tests separate from this gate. Do not add a shell or
+foreign-language production transport.
