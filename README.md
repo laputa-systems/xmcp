@@ -52,8 +52,8 @@ disagree. Arguments that break the schema never reach the handler. A schema writ
 an ordinary `Map[Any]`, checked in full as JSON Schema 2020-12 when the server starts, and a keyword that
 cannot be enforced is refused rather than ignored.
 
-A handler is an ordinary `proc`. It may do what its effects allow, and it must not print, because standard
-output carries the protocol. It returns one of these:
+A handler is an ordinary `proc`. One that fails or crashes ends only its own call. It may do what its effects
+allow, and it must not print, because standard output carries the protocol. It returns one of these:
 
 | Reply | Meaning |
 | --- | --- |
