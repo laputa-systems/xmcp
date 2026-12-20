@@ -2,6 +2,7 @@
 // Usage: node dev/oracle/bench.mjs [--rounds N] [--calls N] [--soak N]
 // Prints one JSON object. Runs alternate between the two servers.
 import { execFileSync, spawn } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { createInterface } from "node:readline";
 import { Agent, request as httpRequest } from "node:http";
@@ -32,11 +33,28 @@ const verify = (id, reply) => {
 
 const seconds = (clock) => clock.split(/[-:]/).reduce((total, part) => total * 60 + Number(part), 0);
 // Resident memory and CPU time of a process and all its descendants.
+const processes = () => {
+  if (process.platform !== "linux") {
+    return execFileSync("ps", ["-A", "-o", "pid=,ppid=,rss=,time="], { encoding: "utf8" })
+      .trim()
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/))
+      .map(([pid, parent, rss, time]) => [pid, parent, Number(rss), seconds(time)]);
+  }
+  return readdirSync("/proc").filter((name) => /^[0-9]+$/.test(name)).flatMap((pid) => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      const rss = /VmRSS:\s+([0-9]+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
+      return [[pid, fields[1], Number(rss?.[1] ?? 0), (Number(fields[11]) + Number(fields[12])) / 100]];
+    } catch {
+      return [];
+    }
+  });
+};
+
 const usage = (root) => {
-  const rows = execFileSync("ps", ["-A", "-o", "pid=,ppid=,rss=,time="], { encoding: "utf8" })
-    .trim()
-    .split("\n")
-    .map((line) => line.trim().split(/\s+/));
+  const rows = processes();
   const tree = new Set([String(root)]);
   for (let before = 0; before !== tree.size; ) {
     before = tree.size;
@@ -44,8 +62,8 @@ const usage = (root) => {
   }
   const own = rows.filter(([pid]) => tree.has(pid));
   return {
-    rss_kib: own.reduce((total, row) => total + Number(row[2]), 0),
-    cpu_s: own.reduce((total, row) => total + seconds(row[3]), 0),
+    rss_kib: own.reduce((total, row) => total + row[2], 0),
+    cpu_s: own.reduce((total, row) => total + row[3], 0),
     processes: own.length,
   };
 };
