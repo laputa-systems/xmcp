@@ -45,3 +45,30 @@ has byte stdin for finite child captures and explicit fd reads and writes; this
 slice has not established an owned duplex spawn API. Do not use a shell shim
 as the production transport. Defer other target claims until actual native runs.
 No license is selected by this work; resolve project license before distribution.
+
+## Exact SDK comparison handoff
+
+Admit the owned Node 26.14.0 native asset and the upstream workspace's
+pnpm 10.26.1 using the fleet's normal verified tool and locked package
+process. The ambient Node/pnpm did not match these pins and no admitted
+pnpm store was present. The comparator is a private workspace, not a
+published runnable root package. Use its pinned lock and approved store
+with frozen offline install and scripts disabled; don't use the upstream
+public registry configuration or `npx`. Build only the needed core,
+client, and server packages so their ESM stdio entry points are present.
+
+1. Use the exact official client over stdio against the XSH server. Even
+   this SDK v2 revision defaults to legacy initialization: explicitly set
+   `versionNegotiation.mode = { pin: "2026-07-28" }` and assert
+   `getProtocolEra() === "modern"`. Discover, list, then call echo with
+   deterministic Unicode input and assert the exact response.
+2. For the reverse leg use the official server's `serveStdio` and
+   `McpServer.registerTool` with a fixed local echo fixture. Until a
+   persistent XSH connection exists, send one bounded modern request per
+   trusted child and validate the returned ID and result with the XSH wire
+   helpers. Bound each child, close stdin, reap it and assert no extra
+   stdout messages. This tests wire interoperability, not persistent
+   duplex behavior.
+
+Neither direction has been executed; the provider inputs above are still
+required. The local native XSH fixture does not substitute for this gate.
