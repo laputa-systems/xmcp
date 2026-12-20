@@ -1,170 +1,105 @@
-##! Offline MCP wire and real local fixture checks.
+##! The stdio server's handling of input no well-behaved client sends.
 
 use bytes
-use client
-use wire
+use fixtures.support
+use json
+use mcp.protocol
 
-pure must_result(frame: Bytes, id: Int) -> Result[Map[Any]] {
-  let parsed = client.response(frame, id)?
-  if let result = parsed.result {
-    return Ok(result)
-  }
-
-  Err(error.failure("expected a result"))
+proc replies(xsh: Path, state: Path, input: Str, script = "everything") -> Result[List[Map[Any]]] {
+  let command = support.command(xsh, script, [f"{state}"])?
+  let output = run.capture --text --timeout=20s @command < bytes.from_text(input)
+  var found = [json.decode(line)?.require(Map[Any])? for line in output.stdout.lines()]
+  found
 }
 
-pure expect_error(frame: Bytes, id: Int, code: Int) -> Result[Unit] {
-  let parsed = client.response(frame, id)?
-  if let remote = parsed.error {
-    assert remote.get("code")? == code
-    return
-  }
-
-  Err(error.failure("expected an RPC error"))
+pure asked(id: Any, method: Str, params: Map[Any]) -> Result[Str] {
+  let empty: Map[Any] = {}
+  json.encode({
+    jsonrpc: "2.0",
+    id,
+    method,
+    params: protocol.with_metadata(params, {name: "t", version: "1"}, empty),
+  })
 }
 
-test test_fixture_discovers_lists_and_calls_without_session { |ctx|
-  let echo = wire.request(1, "tools/call", {name: "echo", arguments: {text: "duck 🦆\nline"}})?
-  let notice = """{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":50}}"""
-  let discover = wire.request(2, "server/discover", {})?
-  let list = wire.request(3, "tools/list", {})?
-  let input = bytes.from_text(f"{echo}\n{notice}\n{discover}\n{list}\n")
-  let script = p"server.xsh".resolve()?
-  let output = run.capture --bytes --timeout=5s ${ctx.xsh_bin} $script < $input
-  assert output.status.ok
-  assert output.stderr == b""
-  let frames = output.stdout.split(b"\n")
-  assert frames.len() == 4
-  assert frames[3] == b""
-  let echo_result = must_result(frames[0], 1)?
-  assert echo_result.get("resultType")? == "complete"
-  let content = echo_result.get("content")?.require(List[Map[Any]])?
-  assert content[0].get("text")? == "duck 🦆\nline"
-  let discover_result = must_result(frames[1], 2)?
-  assert discover_result.get("supportedVersions")? == ["2026-07-28"]
-  let list_result = must_result(frames[2], 3)?
-  let tools = list_result.get("tools")?.require(List[Map[Any]])?
-  assert tools[0].get("name")? == "echo"
+pure code(reply: Map[Any]) -> Result[Int] {
+  protocol.object(reply, "error").get("code")?.require()
 }
 
-test test_fixture_rejects_unsupported_version_and_invalid_args { |ctx|
-  let old = """{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-11-25","io.modelcontextprotocol/clientCapabilities":{}}}}"""
-  let bad = wire.request(2, "tools/call", {name: "echo", arguments: {text: false}})?
-  let unknown = wire.request(3, "not/a/method", {})?
-  let input = bytes.from_text(f"{old}\n{bad}\n{unknown}\n")
-  let script = p"server.xsh".resolve()?
-  let output = run.capture --bytes --timeout=5s ${ctx.xsh_bin} $script < $input
-  assert output.status.ok
-  assert output.stderr == b""
-  let frames = output.stdout.split(b"\n")
-  assert frames.len() == 4
-  expect_error(frames[0], 1, -32022)
-  expect_error(frames[1], 2, -32602)
-  expect_error(frames[2], 3, -32601)
+test test_requests_already_read_are_answered_at_end_of_input { |ctx|
+  let empty: Map[Any] = {}
+  let input = f"{asked(1, "server/discover", empty)?}\n{asked("1", "tools/list", empty)?}\n"
+  let found = replies(ctx.xsh_bin, ctx.temp_root, input)?
+  assert found.len() == 2
+  var ids = [reply.get("id")? for reply in found]
+  assert 1 in ids and "1" in ids
 }
 
-test test_fixture_bounds_incomplete_and_oversize_frames { |ctx|
-  let script = p"server.xsh".resolve()?
-  let incomplete = b"{"
-  let short = run.capture --bytes --accept=[0, 1] --timeout=5s ${ctx.xsh_bin} $script < $incomplete
-  assert ! short.status.ok
-  assert short.stdout == b""
-  assert short.stderr == b"xmcp: incomplete stdio frame\n"
-  let oversized = bytes.zero(65537)?
-  let large = run.capture --bytes --accept=[0, 1] --timeout=5s ${ctx.xsh_bin} $script < $oversized
-  assert ! large.status.ok
-  assert large.stdout == b""
-  assert large.stderr == b"xmcp: stdio frame exceeds 65536 bytes\n"
-}
-
-pure expect_rejection(frame: Bytes, id: Int) {
-  match client.response(frame, id) {
-    Err(_) => {}
-    Ok(_) => assert false, "malformed response accepted"
+test test_bad_frames_get_errors_and_do_not_end_the_session { |ctx|
+  let empty: Map[Any] = {}
+  let unstated = """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"""
+  let input = f"not json\n{unstated}\n{asked(3, "no/such", empty)?}\n{asked(4, "tools/list", empty)?}\n"
+  let found = replies(ctx.xsh_bin, ctx.temp_root, input)?
+  assert found.len() == 4
+  for reply in found {
+    match protocol.field(reply, "id") {
+      2 => assert code(reply)? == protocol.invalid_params
+      3 => assert code(reply)? == protocol.method_not_found
+      4 => assert "result" in reply
+      else => assert code(reply)? == protocol.parse_error
+    }
   }
 }
 
-test test_client_rejects_mismatched_ids_and_nonresponses {
-  let frame = b"{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"resultType\":\"complete\"}}"
-  let accepted = client.response(frame, 7)?
-  assert accepted.error == null
-  expect_rejection(frame, 8)
-  expect_rejection(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}", 7)
-  expect_rejection(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}", 7)
+test test_oversized_frame_ends_the_session_with_an_error { |ctx|
+  let command = support.everything(ctx.xsh_bin, ctx.temp_root)?
+  let output = run.capture --text --timeout=20s @command < bytes.from_text("x".repeat(5000000)? + "\n")
+  assert ! output.status.ok
+  assert output.stdout == ""
+  assert "exceeds" in output.stderr
 }
 
-test test_application_registers_and_serves_two_typed_tools { |ctx|
-  let list = wire.request(1, "tools/list", {})?
-  let count = wire.request(2, "tools/call", {name: "text_bytes", arguments: {text: "a🦆"}})?
-  let invalid = wire.request(3, "tools/call", {name: "is_even", arguments: {value: "42"}})?
-  let missing = wire.request(4, "tools/call", {name: "echo", arguments: {text: "not registered"}})?
-  let parity = wire.request(5, "tools/call", {name: "is_even", arguments: {value: 42}})?
-  let input = bytes.from_text(f"{list}\n{count}\n{invalid}\n{missing}\n{parity}\n")
-  let app = p"example-tools.xsh".resolve()?
-  let output = run.capture --bytes --timeout=5s ${ctx.xsh_bin} $app < $input
-  assert output.status.ok
-  assert output.stderr == b""
-  let frames = output.stdout.split(b"\n")
-  assert frames.len() == 6 and frames[5] == b""
-
-  let listed = must_result(frames[0], 1)?
-  let tools = listed.get("tools")?.require(List[Map[Any]])?
-  assert tools.len() == 2
-  let count_input = tools[0].get("inputSchema")?.require(Map[Any])?
-  let count_output = tools[0].get("outputSchema")?.require(Map[Any])?
-  let parity_input = tools[1].get("inputSchema")?.require(Map[Any])?
-  let parity_output = tools[1].get("outputSchema")?.require(Map[Any])?
-  assert tools[0].get("name")? == "text_bytes"
-  assert tools[1].get("name")? == "is_even"
-  assert count_input.get("required")? == ["text"]
-  assert count_output.get("properties")? == {bytes: {type: "integer"}}
-  assert parity_input.get("properties")? == {value: {type: "integer"}}
-  assert parity_output.get("required")? == ["even"]
-
-  let counted = must_result(frames[1], 2)?
-  let count_content = counted.get("content")?.require(List[Map[Any]])?
-  let count_data = counted.get("structuredContent")?.require(Map[Any])?
-  assert count_content[0].get("text")? == "5 bytes"
-  assert count_data.get("bytes")? == 5
-  assert counted.get("isError")? == false
-  expect_error(frames[2], 3, -32602)
-  expect_error(frames[3], 4, -32602)
-  let checked = must_result(frames[4], 5)?
-  let parity_content = checked.get("content")?.require(List[Map[Any]])?
-  let parity_data = checked.get("structuredContent")?.require(Map[Any])?
-  assert parity_content[0].get("text")? == "even"
-  assert parity_data.get("even")? == true
-  assert checked.get("isError")? == false
-}
-
-pure registry_invoke(arguments: Map[Any]) -> Result[wire.ToolResult] {
-  let _ = arguments
-  Ok({text: "ok", structured: null, failed: false})
-}
-
-pure check_registry_error(tools: List[wire.Tool], expected: Str) {
-  match wire.check_tools(tools) {
-    Ok(_) => assert false, "expected invalid tool registration"
-    Err(failure) => assert failure.message == expected
+test test_a_failing_handler_fails_only_its_own_call { |ctx|
+  (ctx.temp_root / "broken").write("")
+  let empty: Map[Any] = {}
+  let input = f"""{asked(1, "subscriptions/listen", {notifications: empty})?}
+{asked(2, "tools/call", {name: "bad_state"})?}
+{asked(3, "tools/list", empty)?}
+"""
+  let found = replies(ctx.xsh_bin, ctx.temp_root, input, script: "stubborn")?
+  assert found.len() == 3
+  for reply in found {
+    if reply.get("id")? == 3 { assert "result" in reply } else { assert code(reply)? == protocol.internal_error }
   }
 }
 
-test test_registry_rejects_duplicate_and_nonobject_tools {
-  let object_schema: Map[Any] = {type: "object"}
-  let string_schema: Map[Any] = {type: "string"}
-  let valid = wire.Tool(
-    name: "valid",
-    description: "Local fixture.",
-    input_schema: object_schema,
-    invoke: registry_invoke,
-  )
-  let invalid_schema = wire.Tool(
-    name: "invalid",
-    description: "Local fixture.",
-    input_schema: string_schema,
-    invoke: registry_invoke,
-  )
-  wire.check_tools([valid])
-  check_registry_error([valid, valid], "xmcp: empty or duplicate tool name")
-  check_registry_error([invalid_schema], "xmcp: tool input schema must describe an object")
+test test_a_crashing_handler_ends_only_its_call { |ctx|
+  let crash: Map[Any] = {name: "crash", arguments: {past: "the end"}}
+  let input = [asked(n, "tools/call", crash)? for n in range(6)].join("\n") + f"\n{asked(6, "tools/call", {name: "crash"})?}\n"
+  let found = replies(ctx.xsh_bin, ctx.temp_root, input, script: "stubborn")?
+  assert found.len() == 7
+  for reply in found {
+    if reply.get("id")? == 6 { assert "result" in reply } else { assert code(reply)? == protocol.internal_error }
+  }
+}
+
+test test_end_of_input_stops_running_calls_and_still_answers { |ctx|
+  let input = f"{asked(1, "tools/call", {name: "linger"})?}\n"
+  let found = replies(ctx.xsh_bin, ctx.temp_root, input, script: "stubborn")?
+  assert found.len() == 1 and "result" in found[0]
+}
+
+test test_calls_beyond_the_waiting_limit_are_refused { |ctx|
+  let calls = [asked(n, "tools/call", {name: "linger"})? for n in range(20)]
+  let found = replies(ctx.xsh_bin, ctx.temp_root, calls.join("\n") + "\n", script: "stubborn")?
+  let refused = [reply for reply in found if "error" in reply]
+  assert found.len() == 20 and refused.len() == 4
+}
+
+test test_a_call_canceled_in_the_queue_never_runs { |ctx|
+  let calls = [asked(n, "tools/call", {name: "linger"})? for n in range(12)]
+  let cancel = json.encode(protocol.notification("notifications/cancelled", {requestId: 11}))?
+  let found = replies(ctx.xsh_bin, ctx.temp_root, calls.join("\n") + f"\n{cancel}\n", script: "stubborn")?
+  assert found.len() == 11
+  assert (ctx.temp_root / "started").read_lines()?.len() == 11
 }
