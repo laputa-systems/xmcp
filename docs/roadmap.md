@@ -2,7 +2,19 @@
 
 ## Status
 
-**Owner-authorized Tier 2 campaign, 2026-12-19.** New repository; no implementation or qualification yet. Start at XMCP-0. The [Fleet Creed](https://github.com/laputa-systems/stuff/blob/main/docs/charter.md) governs decisions. The Tier 1 XSH stabilization campaign keeps its own priorities; xmcp is a downstream dogfood consumer, not permission to expand or divert that campaign. Reconcile open work and fleet readiness before dispatch.
+**Tier 2; first executable slice merged.** The modern XSH stdio fixture from
+[#2](https://github.com/laputa-systems/xmcp/pull/2) is on main. The pinned
+Buildlib dev profile passed natively on Linux x86-64 musl; see the
+[groundwork ledger](groundwork.md). This is not cross-SDK qualification.
+
+Keep XMCP-1 open. Prove both TypeScript interoperability directions with the
+locked dev-only SDK, and separately verify whether XSH can own a live child
+channel (stdin, stdout, separate stderr, half-close and bounded cleanup).
+Address a missing primitive in XSH, not with an XMCP shim. Advance a generic
+typed tool-registration API in parallel, demonstrated by an importing app with
+two dissimilar tools. Defer HTTP until the stdio and app interfaces settle.
+The [Fleet Creed](https://github.com/laputa-systems/stuff/blob/main/docs/charter.md)
+governs decisions; this downstream work does not override Tier 1 XSH priorities.
 
 ## Campaign: native XSH MCP client and server
 
@@ -53,7 +65,7 @@ Do not assume a feature from v1 exists unchanged in v2. Inventory sampling, root
 - [ ] Baseline minimal equivalent TS v2 and legacy scenarios; add Go/Rust reference if reproducible, not as a production dependency. Record cold/warm startup, RSS, process tree, byte/line counts, latency and throughput with versions, hardware and repetitions.
 - [ ] Settle module/SDK contract and proof commands. File generic XSH deficiencies upstream with a minimal test, intended consumer, priority and independent acceptance. Use only released/pinned producer fixes; do not carry a permanent shadow runtime. Continue independent pure-protocol work while a runtime gate is blocked.
 
-Gate: reproducible fixture harness, reviewed parity ledger, actual primitive feasibility report and working offline local check. No implementation claimed yet.
+Gate: reproducible fixture harness, reviewed parity ledger, actual primitive feasibility report and working offline local check. Only the scoped fixture and its Linux check have been demonstrated so far.
 
 ### XMCP-1 — vertical slice
 
@@ -111,4 +123,4 @@ Run lanes serially where contracts overlap: XMCP-0 coordinator first; then pure 
 
 Unit tests dominate; property and deterministic transcript tests cover state/encoding boundaries; integration tests cover real transports; official conformance and TS differential tests are release gates; a real consumer is the adoption gate. Tests must not depend on live external services. Record commands, revisions, platform, pass/fail/skip counts and artifacts; unknowns remain unknown. Gate every change on pinned xsht check/fmt/lint/test and applicable fleet policy. Track performance relative to the frozen baseline; keep dev-only dependencies separate from runtime dependency census. Upstream refreshes must update the parity ledger and re-run both interoperability directions.
 
-Resume: XMCP-0. No milestone, benchmark, official SDK tier, fleet compliance or native platform result has been established by this planning commit.
+Resume: continue the pending XMCP-0 bootstrap and XMCP-1 acceptance items above. No cross-SDK, hosted CI, performance or SDK tier claim yet.
