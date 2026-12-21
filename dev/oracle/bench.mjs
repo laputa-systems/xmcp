@@ -41,14 +41,14 @@ const verify = (id, reply) => {
 };
 
 const seconds = (clock) => clock.split(/[-:]/).reduce((total, part) => total * 60 + Number(part), 0);
-// Resident memory, CPU time and context switches of a process and all its descendants.
+// Resident memory and CPU time of a process and all its descendants.
 const processes = () => {
   if (process.platform !== "linux") {
     return execFileSync("ps", ["-A", "-o", "pid=,ppid=,rss=,time="], { encoding: "utf8" })
       .trim()
       .split("\n")
       .map((line) => line.trim().split(/\s+/))
-      .map(([pid, parent, rss, time]) => [pid, parent, Number(rss), seconds(time), Number(rss), 0]);
+      .map(([pid, parent, rss, time]) => [pid, parent, Number(rss), seconds(time), Number(rss)]);
   }
   return readdirSync("/proc").filter((name) => /^[0-9]+$/.test(name)).flatMap((pid) => {
     try {
@@ -57,12 +57,7 @@ const processes = () => {
       const status = readFileSync(`/proc/${pid}/status`, "utf8");
       const rss = /VmRSS:\s+([0-9]+)/.exec(status);
       const peak = /VmHWM:\s+([0-9]+)/.exec(status);
-      let switches = 0;
-      for (const task of readdirSync(`/proc/${pid}/task`)) {
-        const text = readFileSync(`/proc/${pid}/task/${task}/status`, "utf8");
-        for (const [, count] of text.matchAll(/ctxt_switches:\s+([0-9]+)/g)) switches += Number(count);
-      }
-      return [[pid, fields[1], Number(rss?.[1] ?? 0), (Number(fields[11]) + Number(fields[12])) / 100, Number(peak?.[1] ?? 0), switches]];
+      return [[pid, fields[1], Number(rss?.[1] ?? 0), (Number(fields[11]) + Number(fields[12])) / 100, Number(peak?.[1] ?? 0)]];
     } catch {
       return [];
     }
@@ -81,7 +76,6 @@ const usage = (root) => {
     rss_kib: own.reduce((total, row) => total + row[2], 0),
     cpu_s: own.reduce((total, row) => total + row[3], 0),
     peak_kib: own.reduce((total, row) => total + row[4], 0),
-    switches: own.reduce((total, row) => total + row[5], 0),
     processes: own.length,
   };
 };
@@ -200,7 +194,6 @@ for (const [transport, start] of Object.entries({ stdio: startStdio, http: start
         processes: after.processes,
         peak_rss_mib: after.peak_kib / 1024,
         cpu_us_per_call: ((after.cpu_s - idle.cpu_s) * 1e6) / (2 * calls),
-        switches_per_call: (after.switches - idle.switches) / (2 * calls),
         serial_per_second: serial.per_second,
         serial_p50_ms: serial.p50_ms,
         serial_p95_ms: serial.p95_ms,
