@@ -484,8 +484,7 @@ export proc answer(
 }
 
 proc route(registry: Registry, request: protocol.Frame, to: link.Link, principal: Map[Any]?) -> Result[Map[Any]] {
-  let server = registry.server
-  let offered = registry.offered
+  let {server, offered, ..} = registry
   let feature = match request.method {
     "tools/list" | "tools/call" => "tools",
     "resources/list" | "resources/read" | "resources/templates/list" => "resources",

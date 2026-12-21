@@ -11,6 +11,60 @@ pure refuses(declared: Str) -> Result[Bool] {
   Ok(schema.check(json.decode(declared)?.require()?) is Err(_))
 }
 
+pure agrees(declared: Str, value: Any) -> Result[Bool] {
+  let checked = schema.check(json.decode(declared)?.require()?)?
+  let general = {...checked, plan: null}
+  Ok(schema.violations(checked, value) == schema.violations(general, value))
+}
+
+test test_compiled_object_schemas_give_the_general_validators_answers {
+  let plain = """{"type":"object","properties":{"name":{"type":"string","description":"who"},"n":{"type":["integer","null"]},"tag":{"enum":["a","b"]},"any":true,"loose":{}},"required":["name","n"],"additionalProperties":false}"""
+  let nested = """{"type":"object","properties":{"s":{"type":"string"},"o":{"type":"object","properties":{"x":{"type":"integer"}},"required":["x"]},"r":{"$ref":"#/$defs/t"},"m":{"type":"string","minLength":2}},"required":["s","o"],"$defs":{"t":{"type":"number","maximum":3}}}"""
+  let open = """{"properties":{"a":{"type":"number"}},"required":["a","b","c"]}"""
+  let names: List[Any] = [f"p{i}" for i in range(30)]
+  let many = json.encode({required: names, properties: {a: {type: "string"}}})?
+  let older = """{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"a":{"type":"string"}},"required":["a"]}"""
+  let values: List[Any] = [
+    {},
+    {name: "x", n: 1},
+    {name: "x", n: null, tag: "a", any: [1], loose: {}},
+    {name: 1, n: 1.5, tag: "z", other: 1},
+    {name: "x", n: 1.0},
+    {name: "x", n: "1", x: 1, y: 2},
+    {s: "a", o: {x: 1}, r: 2, m: "ab"},
+    {s: 1, o: {}, r: 4, m: "a"},
+    {a: "x", b: 1},
+    {a: 1, b: 2, c: 3},
+    {a: 1},
+    [1],
+    "text",
+    null,
+    1,
+  ]
+  var plans = 0
+  for declared in [plain, nested, open, many, older] {
+    if schema.check(json.decode(declared)?.require()?)?.plan != null { plans += 1 }
+    for value in values { assert agrees(declared, value)? }
+  }
+
+  assert plans == 5
+  assert schema.check(json.decode("""{"type":"object","patternProperties":{"^a":{"type":"string"}}}""")?.require()?)?.plan == null
+  assert schema.check(json.decode("""{"type":"object","additionalProperties":{"type":"string"}}""")?.require()?)?.plan == null
+  assert schema.check(json.decode("""{"type":"array","properties":{}}""")?.require()?)?.plan == null
+}
+
+test test_a_compiled_schema_spends_the_same_work {
+  let names = ["a", "b", "c"]
+  let allowed: List[Any] = [i for i in range(40000)]
+  let properties: Map[Any] = {name: {enum: allowed} for name in names}
+  let checked = schema.check({type: "object", properties: properties})?
+  assert checked.plan != null
+  let value: Map[Any] = {a: 1, b: 2, c: 3}
+  assert schema.violations(checked, value) is Err(_)
+  assert schema.violations({...checked, plan: null}, value) is Err(_)
+  assert schema.violations(checked, {a: 1})? == []
+}
+
 test test_issues_say_where_a_value_is_wrong {
   let declared = """{"type":"object","properties":{"n":{"type":"integer","minimum":1}},"required":["n"]}"""
   assert issues(declared, {n: 1})? == []
