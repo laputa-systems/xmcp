@@ -127,6 +127,60 @@ Over HTTP:
 | Library | 47 KB archive, 3,500 lines of XSH | 33 MiB, 18 packages |
 | Runtime | XSH, one 23 to 33 MB file | Node.js, 147 MB on macOS |
 
+### Linux x86-64, dispatch cost, 2026-12-21
+
+A profile of the stdio path on the shipped XSH 6c3cd5e9 put about 80% of the 1.7 million user instructions per call in xmcp's
+own code, and showed that an XSH call that takes a record or a map costs ten times a scalar call and that record
+construction costs 12,000 to 29,000 instructions (see [FB-20 to FB-22](https://github.com/laputa-systems/big-pile-of-xsh/blob/main/docs/feedback-index.md)).
+This change cuts the calls on the request path. `protocol.decode` and `metadata_refusal` read members with `get`
+and `require` in place of two nested helper calls. `route` reads each optional member only when the request has it,
+`call_tool` skips the output check for a tool with no output schema and skips `conclude` unless the reply asks
+for input, `complete` builds the envelope itself, the schema plan checks a typed member without building an issue
+list, `mcp.text` builds its block directly, and the stdio loop checks its cancel marker in place. Behavior is the
+same: the native tests, both JSON Schema suites and every conformance count above are unchanged.
+
+User instructions per call over stdio, counted with `perf stat -e instructions:u` on `fixtures/bench.xsh` with a
+serial driver, 2,048 calls minus a run of none, three runs each: 1,715,535, 1,715,694 and 1,715,794 before; 1,304,334,
+1,304,364 and 1,304,376 after, 24.0% fewer. The count is deterministic to 0.01%.
+
+`dev/oracle/bench.mjs --subjects` ran xmcp at 8ea07d1, this change, and the official v2 server in 15 alternating rounds
+of 2,000 calls one at a time and 2,000 calls 32 at a time per transport, inside the bench admission class, on XSH
+6c3cd5e9. The load average was 2.6 to 3.9 on 32 cores. The run used no prepared-program cache, so startup and memory are not
+compared. Figures are medians; the ratio column holds the median of the 15 per-pair ratios and, in brackets, their range.
+
+Over stdio:
+
+| | Before: dispatch as of 8ea07d1 | After: this change | After over before, per pair | Official SDK |
+| --- | --- | --- | --- | --- |
+| Calls one at a time, per s | 5,759 | 7,002 | 1.22 (1.04–1.37) | 13,755 |
+| Same, p50 ms | 0.166 | 0.136 | 0.82 (0.70–0.97) | 0.0566 |
+| Same, p99 ms | 0.281 | 0.247 | 0.87 (0.74–1.12) | 0.22 |
+| Calls 32 at a time, per s | 21,519 | 28,273 | 1.32 (1.02–1.47) | 20,240 |
+| Same, p99 ms | 2.09 | 1.75 | 0.82 (0.65–0.98) | 3.73 |
+| CPU per call, µs | 245 | 190 | 0.77 (0.72–0.94) | 95 |
+
+Over HTTP:
+
+| | Before: dispatch as of 8ea07d1 | After: this change | After over before, per pair | Official SDK |
+| --- | --- | --- | --- | --- |
+| Calls one at a time, per s | 3,646 | 3,974 | 1.13 (0.95–1.40) | 2,641 |
+| Same, p50 ms | 0.259 | 0.231 | 0.88 (0.70–1.12) | 0.296 |
+| Same, p99 ms | 0.424 | 0.403 | 0.95 (0.67–1.10) | 1.97 |
+| Calls 32 at a time, per s | 12,433 | 13,071 | 1.08 (0.95–1.26) | 3,918 |
+| Same, p99 ms | 4.75 | 5 | 1.02 (0.58–1.24) | 28.9 |
+| CPU per call, µs | 370 | 298 | 0.80 (0.73–0.86) | 435 |
+
+- **Over stdio** CPU per call falls 23% (245 to 190 µs) and throughput rises 22% one at a time and 32% at 32 at a time.
+  Against the official SDK, xmcp now has 1.9 times fewer calls per second one at a time (2.3 before),
+  2.0 times the CPU per call (2.5 before), and
+  1.39 times its throughput at 32 at a time (1.06 before).
+- **Over HTTP** the same code paths run, so CPU per call falls 20% and throughput rises 13% one at a time and 8% at 32 at a time.
+- **The shipped XSH has not changed.** [XSH #970](https://github.com/laputa-systems/xsh/pull/970), which shares the environment
+  between `par-map` items, is merged and not yet in a release; with it, a profiling build counted a further 7% fewer
+  instructions per call, so these figures do not include it.
+- **What remains** is mostly XSH's cost per call: the stdio path still makes about 30 calls and constructs several records per
+  request, and each `par-map` item costs about 40,000 to 60,000 instructions to start.
+
 ### Linux x86-64, XSH 6c3cd5e9, 2026-12-21
 
 `dev/oracle/bench.mjs --subjects` ran xmcp at 196338b on the previous XSH pin (763c36a8), the same xmcp on the new pin
