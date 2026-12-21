@@ -77,6 +77,11 @@ value that takes unreasonable work to judge is refused. A schema is refused with
 half enforced, when it refers to another document, uses `$dynamicRef`, or has a pattern XSH's regular
 expressions cannot express.
 
+A tool's input schema that is an object of required, typed or enumerated properties is compiled when the server is
+prepared, and the call is checked without walking the schema. Any other schema, and any property of such a schema
+that the compiled form cannot hold, goes to the general validator. Both give the same issues in the same order and
+refuse the same work; `tests/schema.xsh` compares them.
+
 ## Official SDK features beyond the protocol
 
 | SDK feature | Here |
