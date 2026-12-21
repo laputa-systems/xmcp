@@ -107,6 +107,19 @@ proc rejects(call: mcp.Call) -> Result[Map[Any], Error] {
   Err(mcp.Refusal.Invalid(f"{call.name} was refused"))
 }
 
+proc fails_typed(call: mcp.Call) -> Result[Map[Any], Error] {
+  Ok(mcp.failed(f"{call.name} failed"))
+}
+
+proc empty_typed(call: mcp.Call) -> Result[Map[Any], Error] {
+  Ok({content: [{type: "text", text: call.name}], isError: false})
+}
+
+proc colored(call: mcp.Call) -> Result[Map[Any], Error] {
+  let color = call.args.get("color") ?? "red"
+  Ok({content: [], isError: false, structuredContent: {color: color}})
+}
+
 proc plain(call: mcp.Call) -> Result[Map[Any], Error] {
   Ok(mcp.text(call.name))
 }
@@ -116,6 +129,11 @@ proc needs_form(call: mcp.Call) -> Result[Map[Any], Error] {
 }
 
 pure outputs() -> mcp.Server {
+  let hues: Map[Any] = {
+    type: "object",
+    properties: {color: {type: "string", enum: ["red", "green"]}},
+    required: ["color"],
+  }
   let shape: Map[Any] = {type: "object", properties: {answer: {type: "integer"}}, required: ["answer"]}
   mcp.server(
     "t",
@@ -127,6 +145,10 @@ pure outputs() -> mcp.Server {
       mcp.tool("plain", "", plain),
       mcp.tool("needs_form", "", needs_form),
       mcp.tool("typed", "", plain, output: shape),
+      mcp.tool("fails_typed", "", fails_typed, output: shape),
+      mcp.tool("asks_typed", "", needs_form, output: shape),
+      mcp.tool("empty_typed", "", empty_typed, output: shape),
+      mcp.tool("colored", "", colored, output: hues),
     ],
   )
 }
@@ -186,4 +208,31 @@ test test_a_request_for_input_needs_the_capability {
   let declared: Map[Any] = {"io.modelcontextprotocol/clientCapabilities": {elicitation: {}}}
   let granted = protocol.object(ask(registry, "tools/call", {name: "needs_form", _meta: declared})?, "result")
   assert granted.get("resultType")? == "input_required"
+}
+
+test test_a_declared_output_schema_is_skipped_for_failures_and_requests_for_input {
+  let registry = dispatch.prepare(outputs(), random.secure_bytes(32)?)?
+  let failed = protocol.object(ask(registry, "tools/call", {name: "fails_typed"})?, "result")
+  assert failed.get("isError")? == true
+  let declared: Map[Any] = {"io.modelcontextprotocol/clientCapabilities": {elicitation: {}}}
+  let asked = protocol.object(ask(registry, "tools/call", {name: "asks_typed", _meta: declared})?, "result")
+  assert asked.get("resultType")? == "input_required"
+}
+
+test test_a_declared_output_schema_needs_structured_content {
+  let registry = dispatch.prepare(outputs(), random.secure_bytes(32)?)?
+  let broke = protocol.object(ask(registry, "tools/call", {name: "empty_typed"})?, "error")
+  assert broke.get("code")? == protocol.internal_error
+  let said = broke.get("message")?.require(Str)?
+  assert "missing structuredContent" in said
+}
+
+test test_a_declared_output_schema_rejects_a_value_outside_its_enum {
+  let registry = dispatch.prepare(outputs(), random.secure_bytes(32)?)?
+  let fine = protocol.object(ask(registry, "tools/call", {name: "colored", arguments: {color: "green"}})?, "result")
+  assert fine.get("isError")? == false
+  let broke = protocol.object(ask(registry, "tools/call", {name: "colored", arguments: {color: "blue"}})?, "error")
+  assert broke.get("code")? == protocol.internal_error
+  let said = broke.get("message")?.require(Str)?
+  assert "is not one of the allowed values" in said
 }
