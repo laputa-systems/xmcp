@@ -54,12 +54,14 @@ worker threads between stages. xmcp carried no workaround for the first, so no c
 | Host | Native tests | Official SDKs and conformance | Where it ran |
 | --- | --- | --- | --- |
 | Linux x86-64, musl build | 57 pass | pass | this host, and hosted CI |
-| Linux arm64, musl build | pass, hosted CI only | pass, hosted CI only | hosted CI |
-| macOS arm64 | pass, hosted CI only | pass, hosted CI only | hosted CI |
+| Linux arm64, musl build | pass, hosted CI only | pass, hosted CI only | hosted CI, run 50785590185 |
+| macOS arm64 | pass, hosted CI only | pass, hosted CI only | hosted CI, run 50785590185 |
 
 Nothing was built or run on a Mac or on arm64 hardware for this record. Linux x86-64 ran `xsht fmt --check`, `check` and
 `lint` (no findings), `xsht test` (57 pass), all of `dev/qualify.xsh`, and both JSON Schema suites at revision
-`b529d5fb`, with Node.js 26.14.0.
+`b529d5fb`, with Node.js 26.14.0. The archive built by `dev/package.xsh` at 544610d served a tool over stdio in a
+network namespace whose only interface was a down loopback. Hosted CI ran the same native tests and `dev/qualify.xsh` on all three hosts, and
+every job passed.
 
 | Suite | Checks passed | Checks failed |
 | --- | --- | --- |
@@ -72,7 +74,7 @@ Nothing was built or run on a Mac or on arm64 hardware for this record. Linux x8
 
 Every count equals the previous run's.
 
-The previous record, on release-763c36a8, installed the release archive offline. In an Alpine 3.22 container on arm64 with no network, Node.js, Python or
+The previous record, on release-763c36a8, also installed the release archive offline. In an Alpine 3.22 container on arm64 with no network, Node.js, Python or
 curl, the archive built by `dev/package.xsh` and the pinned `xsh` served and called tools over stdio and HTTP.
 On x86-64 the same archive was built and a tool called over stdio in a network namespace with no interface.
 
