@@ -13,21 +13,11 @@ use unix
 export type Channel = {connection: TcpConnection, opened: Path, wanted: Path? = null}
 
 ## Where a call's notifications go. Stdio carries the path that appears when
-## the call is canceled, inside the directory that serializes writes.
+## the call is canceled.
 export enum Link { Detached, Stdio(Path), Http(Channel) }
 
 const send_timeout = 30s
 const stream_head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n"
-
-proc write_all(data: Bytes) {
-  var rest = data
-  while ! rest.is_empty() {
-    let written = unix.write_fd(1, rest)?
-    rest = rest.slice(written, rest.len() - written)
-  }
-
-  Ok(())
-}
 
 ## Start the event stream before there is a message to send.
 export proc open(channel: Channel) -> Result[Unit, Error] {
@@ -40,11 +30,7 @@ export proc send(link: Link, message: Map[Any]) -> Result[Unit, Error] {
   let frame = json.encode(message)?
   match link {
     Detached => Ok(())
-    Stdio(marker) => {
-      let turn = fs.lock(marker.parent())?
-      write_all(bytes.from_text(frame + "\n"))
-      fs.unlock(turn)
-    }
+    Stdio(_) => unix.write_all_fd(1, bytes.from_text(frame + "\n"))
     Http(channel) => {
       var text = f"data: {frame}\n\n"
       if ! channel.opened.exists() {
