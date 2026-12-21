@@ -40,7 +40,7 @@ export proc open(registry: dispatch.Registry, session: Path, request: protocol.F
   var result: Map[Any] = {
     protocolVersion: version,
     capabilities: registry.offered,
-    serverInfo: dispatch.identity(registry.server),
+    serverInfo: registry.server_info,
   }
   let instructions = registry.server.instructions
   if instructions != null { result["instructions"] = instructions }

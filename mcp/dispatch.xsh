@@ -21,6 +21,7 @@ export type Registry = {
   mirrors: Map[List[headers.Mirror]],
   tools: Map[mcp.Tool],
   offered: Map[Any],
+  server_info: Map[Any],
   templates: List[TemplateEntry],
   listed_tools: List[Map[Any]],
   listed_resources: List[Map[Any]],
@@ -111,6 +112,7 @@ export pure prepare(server: mcp.Server, key: Bytes) -> Result[Registry, Error] {
       mirrors:,
       tools:,
       offered: capabilities(server),
+      server_info: identity(server),
       templates:,
       listed_tools:,
       listed_resources:,
@@ -154,7 +156,7 @@ export pure identity(server: mcp.Server) -> Map[Any] {
 pure complete(registry: Registry, id: Any, body: Map[Any]) -> Map[Any] {
   var result = body
   if "resultType" not in result { result["resultType"] = "complete" }
-  result["_meta"] = protocol.object(body, "_meta").set(protocol.server_key, identity(registry.server))
+  result["_meta"] = protocol.object(body, "_meta").set(protocol.server_key, registry.server_info)
   protocol.success(id, result)
 }
 
