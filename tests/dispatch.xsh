@@ -39,6 +39,18 @@ test test_lists_are_paged_and_refuse_other_cursors {
   assert refused.get("code")? == protocol.invalid_params
 }
 
+test test_a_call_reaches_the_tool_it_names {
+  let registry = dispatch.prepare(numbered(["a", "b", "c"]), random.secure_bytes(32)?)?
+  for name in ["a", "b", "c"] {
+    let reply = protocol.object(ask(registry, "tools/call", {name})?, "result")
+    let content = reply.get("content")?.require(List[Map[Any]])?
+    assert content[0].get("text")? == name
+  }
+
+  let refused = protocol.object(ask(registry, "tools/call", {name: "d"})?, "error")
+  assert refused.get("code")? == protocol.invalid_params
+}
+
 test test_a_name_is_registered_once {
   assert dispatch.prepare(numbered(["a", "a"]), random.secure_bytes(32)?) is Err(_)
 }

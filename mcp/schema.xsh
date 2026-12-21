@@ -16,7 +16,28 @@ const work_per_value = 20
 const max_issues = 20
 
 ## A schema whose keywords and references are known to be supported.
-export type Checked = {root: Map[Any], anchors: Map[Any], track: Bool, limit: Int = 0}
+export type Checked = {root: Map[Any], anchors: Map[Any], track: Bool, limit: Int = 0, plan: Plan? = null}
+
+# The JSON types a plain schema asks for, parsed once.
+enum Shape {
+    Nothing,
+    Truth,
+    Members,
+    Items,
+    Numeric,
+    Whole,
+    Text,
+}
+
+# A member schema that only names types or lists values, so a check needs no walk.
+type Plain = {place: Str, cost: Int, kinds: List[Shape], wanted: Str, allowed: List[Any]?}
+
+# How one named member is checked: directly, or by the general validator.
+enum Slot { Simple(Plain), General(Str, Any) }
+
+# An object schema of only required, typed properties, compiled when it is checked. It
+# gives the same issues and the same work total as the general validator.
+type Plan = {required: List[Str], slots: Map[Slot], closed: Bool, reads: Bool, cost: Int}
 
 # `used` counts the work of the whole validation so far, so that a small hostile
 # schema cannot ask for an unbounded amount of it.
@@ -292,7 +313,7 @@ pure scan(schema: Any, depth: Int, start: Scan) -> Result[Scan] {
 
 pure context_of(schema: Map[Any]) -> Result[Checked] {
   let found = scan(schema, 0, Scan(0, {}, false))?
-  Ok(Checked(root: schema, anchors: found.anchors, track: found.track))
+  Ok(Checked(root: schema, anchors: found.anchors, track: found.track, plan: plan_for(schema) ?? null))
 }
 
 pure check_references(context: Checked, schema: Any) -> Result[Unit] {
@@ -700,9 +721,156 @@ pure visit(context: Checked, schema: Any, value: Any, at: Str, depth: Int, used:
   out
 }
 
+pure shape_named(name: Any) -> Shape? {
+  match name {
+    "null" => Nothing
+    "boolean" => Truth
+    "object" => Members
+    "array" => Items
+    "number" => Numeric
+    "integer" => Whole
+    "string" => Text
+    else => null
+  }
+}
+
+pure fits(kind: Shape, value: Any) -> Bool {
+  match kind {
+    Nothing => value is Null
+    Truth => value is Bool
+    Members => value is Map[Any]
+    Items => value is List[Any]
+    Text => value is Str
+    Numeric => number(value) != null
+    Whole => if let n = number(value) { whole(n) } else { false }
+  }
+}
+
+pure slot_for(name: Str, schema: Any) -> Result[Slot] {
+  let place = "/" + escaped(name)
+  let general = General(place, schema)
+  return Ok(Simple(Plain(place:, cost: 0, kinds: [], wanted: "", allowed: null))) when schema == true
+  let object = schema.require(Map[Any]) ?? { |_| return Ok(general) }
+  for key in object.keys() {
+    return Ok(general) unless key in annotations or key in ["type", "enum"]
+  }
+
+  var wanted = ""
+  let kinds: List[Shape] = collect {
+    if "type" in object {
+      let declared = object.get("type")?
+      let names: List[Any] = match declared {
+        listed is List[Any] => listed,
+        one => [one],
+      }
+      let texts = names.require(List[Str]) ?? { |_| return Ok(general) }
+      for text in texts {
+        guard let kind = shape_named(text) else { return Ok(general) }
+        yield kind
+      }
+
+      wanted = texts.join(" or ")
+    }
+  }
+
+  let allowed: List[Any]? = if "enum" in object { object.get("enum")?.require(List[Any])? } else { null }
+  let weight = 1 + (if let listed = allowed { listed.len() } else { 0 })
+  Ok(Simple(Plain(place:, cost: weight, kinds:, wanted:, allowed:)))
+}
+
+pure plan_for(schema: Map[Any]) -> Result[Plan?] {
+  for key in schema.keys() {
+    return Ok(null) unless key in annotations or key in ["type", "properties", "required", "additionalProperties"]
+  }
+
+  return Ok(null) when "type" in schema and schema.get("type")? != "object"
+  let additional = if "additionalProperties" in schema { schema.get("additionalProperties")? } else { true }
+  return Ok(null) unless additional is Bool
+  let required: List[Str] = if "required" in schema { schema.get("required")?.require()? } else { [] }
+  var slots: Map[Slot] = {}
+  if "properties" in schema {
+    for {key: name, value: child} in schema.get("properties")?.require(Map[Any])? {
+      slots[name] = slot_for(name, child)?
+    }
+  }
+
+  Ok(
+    Plan(
+      required:,
+      slots:,
+      closed: additional == false,
+      reads: "properties" in schema or "additionalProperties" in schema,
+      cost: 1 + required.len(),
+    ),
+  )
+}
+
+pure typed_as(kinds: List[Shape], member: Any) -> Bool {
+  for kind in kinds {
+    return true when fits(kind, member)
+  }
+
+  kinds.is_empty()
+}
+
+pure simple_issues(plain: Plain, member: Any) -> List[Str] {
+  let found: List[Str] = collect {
+    if ! typed_as(plain.kinds, member) { yield @issue(plain.place, f"expected {plain.wanted}") }
+    if let listed = plain.allowed {
+      if ! (listed |> any { |item| same(item, member) }) {
+        yield @issue(plain.place, "is not one of the allowed values")
+      }
+    }
+  }
+
+  found
+}
+
+pure planned(context: Checked, plan: Plan, value: Map[Any]) -> Result[List[Str], Error] {
+  var issues = []
+  for name in plan.required {
+    if name not in value { issues = joined(issues, issue("", f"missing required property {name}")) }
+  }
+
+  var used = plan.cost
+  var limit = 0
+  if plan.reads {
+    used += value.len()
+    for {key: name, value: member} in value {
+      if name in plan.slots {
+        match plan.slots.get(name)? {
+          Simple(plain) => {
+            used += plain.cost
+            let wrong = simple_issues(plain, member)
+            if ! wrong.is_empty() { issues = joined(issues, wrong) }
+          }
+          General(place, schema) => {
+            if limit == 0 { limit = least_work + work_per_value * extent(value) }
+            let found = visit({...context, limit: limit}, schema, member, place, 1, used)
+            used = found.used
+            issues = joined(issues, found.issues)
+          }
+        }
+      } else if plan.closed {
+        issues = joined(issues, issue("", f"unexpected property {name}"))
+      }
+    }
+  }
+
+  if used > least_work and used > least_work + work_per_value * extent(value) {
+    return Err(error.failure("applying the schema takes too much work"))
+  }
+
+  Ok(issues)
+}
+
 ## List the first violations as `/path: reason`. An empty list means valid. A
 ## schema that makes far more work of a value than its size explains is an error.
 export pure violations(schema: Checked, value: Any) -> Result[List[Str], Error] {
+  if let plan = schema.plan {
+    if let members is Map[Any] = value { return planned(schema, plan, members) }
+  }
+
   let limit = least_work + work_per_value * extent(value)
   let found = visit({...schema, limit: limit}, schema.root, value, "", 0, 0)
   return Err(error.failure("applying the schema takes too much work")) when found.used > limit

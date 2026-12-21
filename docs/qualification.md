@@ -48,9 +48,9 @@ pin moved. The previous record used release-8a71ca7d.
 
 | Host | Native tests | Official SDKs and conformance | Where it ran |
 | --- | --- | --- | --- |
-| Linux x86-64, musl build | 54 pass | pass | this host, and hosted CI |
-| Linux arm64, musl build | 54 pass | pass | an Alpine 3.25 container on arm64 Linux with Node.js 26.15.1, and hosted CI |
-| macOS arm64 | pass, hosted CI only | pass, hosted CI only | hosted CI, run 50728840930 |
+| Linux x86-64, musl build | 57 pass | pass | this host, and hosted CI |
+| Linux arm64, musl build | 57 pass | pass | the node:26-alpine container (Node.js 26.15.1) on arm64 Linux, and hosted CI |
+| macOS arm64 | pass, hosted CI only | pass, hosted CI only | hosted CI, run 50731664098 |
 
 Nothing was built or run on a Mac for this record. Hosted CI ran the same native tests and the same
 `dev/qualify.xsh` on all three hosts, with Node.js 26.13.1, and every job passed.
@@ -64,8 +64,9 @@ Nothing was built or run on a Mac for this record. Hosted CI ran the same native
 | JSON Schema 2020-12 | 1053 | 0, and 71 schemas refused |
 | JSON Schema draft-07 | 781 | 0, and 37 schemas refused |
 
-Every count equals the previous run's. The Linux x86-64 and arm64 runs each did the whole of `dev/qualify.xsh`
-and both JSON Schema suites at revision `b529d5fb`.
+Every count equals the previous run's, and the per-call reductions below left them unchanged. The Linux x86-64 and arm64
+runs each did the whole of `dev/qualify.xsh` and both JSON Schema suites at revision `b529d5fb`, on the revision
+that carries those changes.
 
 The release archive installs offline. In an Alpine 3.22 container on arm64 with no network, Node.js, Python or
 curl, the archive built by `dev/package.xsh` and the pinned `xsh` served and called tools over stdio and HTTP.
@@ -181,3 +182,69 @@ runs each, which are deterministic to under 1%:
 - **The official SDK still wins on stdio**, by 4.2 times in calls one at a time and 4.9 times in CPU per call,
   while xmcp idles in 5.6 times less memory. Over HTTP xmcp matches it one at a time and has 2.6 times its
   throughput 32 at a time.
+
+### Per-call reductions, Linux x86-64, 2026-12-21
+
+Five changes inside xmcp, with no change to what a server answers or to the per-call crash isolation: the server
+capabilities and identity are computed once per registry, tools are found in an index, a plain object input schema is
+compiled when it is checked, and the stdio loop passes typed work items. `dev/oracle/bench.mjs --subjects` ran xmcp
+at b3199126 (before), xmcp with the changes (after) and the official v2 server in 9 alternating rounds of 2,000
+calls one at a time and 2,000 calls 32 at a time per transport, inside the bench admission class, on a host with a
+load average of 7 to 10. Read the per-pair ratios: median and, in brackets, the range over the pairs. The first
+round of each subject fills the prepared cache, which is why the ready range starts so low.
+
+Over stdio:
+
+| | Before | After | After over before, per pair | Official SDK |
+| --- | --- | --- | --- | --- |
+| Ready, ms | 7.62 | 7.42 | 0.96 (0.28–1.10) | 136 |
+| Idle memory, MiB | 19.8 | 20.2 | 1.02 (1.02–1.03) | 110 |
+| Peak memory, MiB | 34.4 | 33.5 | 0.98 (0.93–1.01) | 136 |
+| Calls one at a time, per s | 2,647 | 3,630 | 1.32 (1.23–1.57) | 11,459 |
+| Same, p50 ms | 0.35 | 0.25 | 0.76 (0.62–0.82) | 0.06 |
+| Same, p99 ms | 0.72 | 0.55 | 0.77 (0.62–0.84) | 0.60 |
+| Calls 32 at a time, per s | 10,225 | 13,969 | 1.35 (1.27–1.43) | 16,596 |
+| Same, p99 ms | 3.99 | 2.86 | 0.71 (0.55–0.81) | 4.22 |
+| CPU per call, µs | 618 | 418 | 0.68 (0.62–0.71) | 143 |
+| Context switches per call | 5.99 | 6.04 | 1.01 (1.00–1.02) | 1.13 |
+
+Over HTTP:
+
+| | Before | After | After over before, per pair | Official SDK |
+| --- | --- | --- | --- | --- |
+| Ready, ms | 7.17 | 7.22 | 0.97 (0.63–1.12) | 144 |
+| Idle memory, MiB | 22.2 | 22.6 | 1.02 (1.01–1.02) | 113 |
+| Peak memory, MiB | 23.9 | 24.0 | 1.01 (1.00–1.01) | 158 |
+| Calls one at a time, per s | 2,137 | 3,121 | 1.32 (1.09–1.78) | 2,162 |
+| Same, p99 ms | 0.86 | 0.61 | 0.69 (0.46–1.03) | 1.44 |
+| Calls 32 at a time, per s | 8,862 | 10,290 | 1.14 (1.00–1.41) | 3,372 |
+| Same, p99 ms | 6.70 | 5.04 | 0.82 (0.55–0.99) | 31.7 |
+| CPU per call, µs | 588 | 400 | 0.71 (0.65–0.77) | 603 |
+| Context switches per call | 2.27 | 2.23 | 0.99 (0.89–1.12) | 2.37 |
+
+User-space instructions per call do not depend on the load. The in-process figure drives `dispatch.answer` from
+`.work/tmp/inproc.xsh` over 2,000 calls minus a run with none, with one tool and with 31, and counts allocations with
+`xsht profile`, whose hooks inflate the counts but not the differences. The last row is the whole server over stdio.
+
+| After each change | 1 tool, k instructions | 31 tools, k instructions | Allocations |
+| --- | --- | --- | --- |
+| Before | 1,755.2 | 1,825.8 | 725 |
+| Capabilities once per registry | 1,693.3 | 1,770.9 | 709 |
+| Tools found in an index | 1,695.3 | 1,696.9 | 706 |
+| Input schema compiled when checked | 1,071.3 | 1,072.1 | 401 |
+| Server identity once per registry | 1,029.1 | 1,029.9 | 376 |
+| Whole server, one at a time, before and after | 2,578 | 1,804 | |
+| Whole server, 32 at a time, before and after | 2,417 | 1,661 | |
+
+- **The compiled input schema is most of it.** `schema.violations` for `{name: Str}` falls from 787 k to 156 k
+  instructions and from 384 to 67 allocations. An object schema of required, typed or enumerated properties is
+  compiled; anything else, and any member the plan cannot hold, goes to the general validator. A test compares the two
+  on a table of schemas and values, including the work limit, and the JSON Schema suites pass the same 1,053 and 781
+  checks.
+- **The tool index costs 0.1% with one tool** and saves 4.2% with 31.
+- **Typed work items save 2.1% one at a time and 0.8% 32 at a time.** A key cannot stand in for the request,
+  because the workers share nothing with the loop. The rest of the loop, about 740 k instructions per call, is
+  XSH's work list and the per-call isolation workers, which this change leaves alone.
+- **Against the official SDK**, xmcp over stdio now has 3.2 times fewer calls per second (4.3 before) and 2.9 times
+  the CPU per call (4.3 before). The instructions of the official server per call, measured on the previous pin, were
+  1,081 k.

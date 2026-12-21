@@ -19,6 +19,9 @@ export type Registry = {
   inputs: Map[schema.Checked],
   outputs: Map[schema.Checked],
   mirrors: Map[List[headers.Mirror]],
+  tools: Map[mcp.Tool],
+  offered: Map[Any],
+  server_info: Map[Any],
   templates: List[TemplateEntry],
   listed_tools: List[Map[Any]],
   listed_resources: List[Map[Any]],
@@ -47,6 +50,7 @@ export pure prepare(server: mcp.Server, key: Bytes) -> Result[Registry, Error] {
   var inputs: Map[schema.Checked] = {}
   var outputs: Map[schema.Checked] = {}
   var mirrors: Map[List[headers.Mirror]] = {}
+  var tools: Map[mcp.Tool] = {}
   let listed_tools: List[Map[Any]] = collect {
     for tool in server.tools {
       guard rx"^[A-Za-z0-9_.-]{1,128}$".matches(tool.name) else {
@@ -58,6 +62,7 @@ export pure prepare(server: mcp.Server, key: Bytes) -> Result[Registry, Error] {
         return Err(error.failure(f"tool {tool.name}: the input schema must describe an object"))
       }
 
+      tools[tool.name] = tool
       inputs[tool.name] = checked(tool.name, "input", tool.input)?
       mirrors[tool.name] = headers.mirrors(tool.input)?
       var listed: Map[Any] = {name: tool.name, description: tool.description, inputSchema: tool.input}
@@ -105,6 +110,9 @@ export pure prepare(server: mcp.Server, key: Bytes) -> Result[Registry, Error] {
       inputs:,
       outputs:,
       mirrors:,
+      tools:,
+      offered: capabilities(server),
+      server_info: identity(server),
       templates:,
       listed_tools:,
       listed_resources:,
@@ -148,7 +156,7 @@ export pure identity(server: mcp.Server) -> Map[Any] {
 pure complete(registry: Registry, id: Any, body: Map[Any]) -> Map[Any] {
   var result = body
   if "resultType" not in result { result["resultType"] = "complete" }
-  result["_meta"] = protocol.object(body, "_meta").set(protocol.server_key, identity(registry.server))
+  result["_meta"] = protocol.object(body, "_meta").set(protocol.server_key, registry.server_info)
   protocol.success(id, result)
 }
 
@@ -271,27 +279,27 @@ pure broken_output(registry: Registry, name: Str, body: Map[Any]) -> Result[List
 }
 
 proc call_tool(registry: Registry, request: protocol.Frame, call: mcp.Call) -> Result[Map[Any]] {
-  for tool in registry.server.tools {
-    guard tool.name == call.name else { continue }
-    let wrong = schema.violations(registry.inputs.get(call.name)?, call.args)?
-    if ! wrong.is_empty() {
-      return Ok(complete(registry, request.id, mcp.failed(f"Invalid arguments: {wrong.join("; ")}")))
-    }
-
-    let handler = tool.handler
-    let outcome = handler(call)
-    if let refused = refusal(request.id, outcome) { return Ok(refused) }
-    let body = outcome ?? { return Ok(complete(registry, request.id, mcp.failed(.message))) }
-    let broken = broken_output(registry, call.name, body)?
-    if ! broken.is_empty() {
-      let detail = f"Tool {call.name} broke its output schema: {broken.join("; ")}"
-      return Ok(protocol.failure(request.id, protocol.internal_error, detail))
-    }
-
-    return conclude(registry, request, call, body, time.now())
+  guard call.name in registry.tools else {
+    return Ok(protocol.failure(request.id, protocol.invalid_params, f"Unknown tool: {call.name}"))
   }
 
-  Ok(protocol.failure(request.id, protocol.invalid_params, f"Unknown tool: {call.name}"))
+  let tool = registry.tools.get(call.name)?
+  let wrong = schema.violations(registry.inputs.get(call.name)?, call.args)?
+  if ! wrong.is_empty() {
+    return Ok(complete(registry, request.id, mcp.failed(f"Invalid arguments: {wrong.join("; ")}")))
+  }
+
+  let handler = tool.handler
+  let outcome = handler(call)
+  if let refused = refusal(request.id, outcome) { return Ok(refused) }
+  let body = outcome ?? { return Ok(complete(registry, request.id, mcp.failed(.message))) }
+  let broken = broken_output(registry, call.name, body)?
+  if ! broken.is_empty() {
+    let detail = f"Tool {call.name} broke its output schema: {broken.join("; ")}"
+    return Ok(protocol.failure(request.id, protocol.internal_error, detail))
+  }
+
+  conclude(registry, request, call, body, time.now())
 }
 
 proc finish(
@@ -429,8 +437,7 @@ pure subscribed(filter: Map[Any], changes: mcp.Changes, id: Any) -> List[Map[Any
   notices
 }
 
-pure honored(server: mcp.Server, filter: Map[Any]) -> Map[Any] {
-  let offered = capabilities(server)
+pure honored(offered: Map[Any], filter: Map[Any]) -> Map[Any] {
   var kept: Map[Any] = {}
   for capability in ["tools", "prompts", "resources"] {
     let member = f"{capability}ListChanged"
@@ -446,7 +453,7 @@ proc listen(registry: Registry, request: protocol.Frame, to: link.Link, watch: m
   let requested = protocol.field(request.params, "notifications").require(Map[Any]) ?? { |_|
     return Ok(protocol.failure(request.id, protocol.invalid_params, "notifications must be an object"))
   }
-  let filter = honored(registry.server, requested)
+  let filter = honored(registry.offered, requested)
   var current = watch("")?
   let meta: Map[Any] = {}
   let tagged = meta.set(protocol.subscription_key, request.id)
@@ -479,8 +486,7 @@ export proc answer(
 }
 
 proc route(registry: Registry, request: protocol.Frame, to: link.Link, principal: Map[Any]?) -> Result[Map[Any]] {
-  let server = registry.server
-  let offered = capabilities(server)
+  let {server, offered, ..} = registry
   let feature = match request.method {
     "tools/list" | "tools/call" => "tools",
     "resources/list" | "resources/read" | "resources/templates/list" => "resources",

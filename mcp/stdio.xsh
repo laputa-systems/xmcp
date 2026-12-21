@@ -16,11 +16,15 @@ use random
 
 const at_end = "end of input"
 
-enum Task { Read, Perform, Follow }
+type Job = {request: protocol.Frame, marker: Path, key: Str}
 
-type Work = {task: Task, rest: Bytes = b"", request: protocol.Frame? = null, marker: Path = p"", key: Str = ""}
+enum Work { Read(Bytes), Perform(Job), Follow(Path, Str) }
 
-type Done = {frames: List[protocol.Frame] = [], rest: Bytes = b"", reading: Bool = false, key: Str = ""}
+enum Done {
+    Reading(List[protocol.Frame], Bytes),
+    Finished(Str),
+    Ended,
+}
 
 type Settings = {registry: dispatch.Registry, session: Path, max_frame: Int}
 
@@ -30,7 +34,7 @@ proc read_frames(rest: Bytes, max_frame: Int) -> Result[Done] {
     let chunk = io.stdin_read(65536)?
     if chunk.is_empty() {
       return Err(error.failure("stdin closed inside a frame")) unless pending.is_empty()
-      return Ok(Done())
+      return Ok(Ended)
     }
 
     let pieces = chunk.split(b"\n")
@@ -48,7 +52,7 @@ proc read_frames(rest: Bytes, max_frame: Int) -> Result[Done] {
       }
     }
 
-    return Ok(Done(frames:, rest: pending, reading: true)) unless frames.is_empty()
+    return Ok(Reading(frames, pending)) unless frames.is_empty()
   }
 }
 
@@ -62,28 +66,26 @@ proc reply_to(settings: Settings, request: protocol.Frame, to: link.Link) -> Res
 }
 
 proc perform(settings: Settings, work: Work) -> Result[Done] {
-  let to = link.Stdio(work.marker)
-  match work.task {
-    Read => read_frames(work.rest, settings.max_frame)
-    Follow => {
-      let ended = [to] |> par-map(jobs: 1, settle: true) { |out|
+  match work {
+    Read(rest) => read_frames(rest, settings.max_frame)
+    Follow(marker, key) => {
+      let ended = [link.Stdio(marker)] |> par-map(jobs: 1, settle: true) { |out|
         legacy.follow(settings.registry, settings.session, out)?
       }
       if let Err(problem) = ended[0] {
         eprint --flush f"mcp: {problem.message}"
       }
 
-      Ok(Done(key: work.key))
+      Ok(Finished(key))
     }
-    Perform => {
-      if let request = work.request {
-        return Ok(Done(key: work.key)) when unwanted(work.marker)
-        let replies = [request] |> par-map(jobs: 1, settle: true) { |asked| reply_to(settings, asked, to)? }
-        let reply = replies[0] ?? { protocol.failure(request.id, protocol.internal_error, .message) }
-        if ! unwanted(work.marker) { link.send(to, reply) }
-      }
-
-      Ok(Done(key: work.key))
+    Perform(call) => {
+      let to = link.Stdio(call.marker)
+      let request = call.request
+      return Ok(Finished(call.key)) when unwanted(call.marker)
+      let replies = [request] |> par-map(jobs: 1, settle: true) { |asked| reply_to(settings, asked, to)? }
+      let reply = replies[0] ?? { protocol.failure(request.id, protocol.internal_error, .message) }
+      if ! unwanted(call.marker) { link.send(to, reply) }
+      Ok(Finished(call.key))
     }
   }
 }
@@ -102,27 +104,32 @@ export proc serve(server: mcp.Server, jobs = 8, waiting = 1024, max_frame = 4194
   tempdir markers {
     let settings = Settings(registry:, session: markers / "session", max_frame:)
     let output = link.Stdio(markers / "0")
-    let first: List[Work] = [Work(Read)]
+    let first: List[Work] = [Read(b"")]
     let queue = first.to_queue()
     var running: Map[Path] = {}
     var listening = []
     var accepted = 0
     for done in queue |> par-map(jobs: jobs + 2) { |work| perform(settings, work)? } {
-      guard done.key == "" else {
-        running = running.remove(done.key)
-        listening = listening |> where . != done.key
-        continue
+      let frames = match done {
+        Finished(key) => {
+          running = running.remove(key)
+          listening = listening |> where . != key
+          continue
+        },
+        Reading(frames, rest) => {
+          queue.push(Read(rest))
+          frames
+        },
+        Ended => {
+          for marker in running.values() {
+            if ! marker.exists() { link.publish(marker, at_end) }
+          }
+
+          []
+        },
       }
 
-      if done.reading {
-        queue.push(Work(task: Read, rest: done.rest))
-      } else {
-        for marker in running.values() {
-          if ! marker.exists() { link.publish(marker, at_end) }
-        }
-      }
-
-      for frame in done.frames {
+      for frame in frames {
         match frame.kind {
           protocol.Refused => link.send(output, frame.body)
           protocol.Answered => if settings.session.exists() { legacy.deliver(settings.session, frame) }
@@ -142,7 +149,7 @@ export proc serve(server: mcp.Server, jobs = 8, waiting = 1024, max_frame = 4194
               link.send(output, legacy.open(registry, settings.session, frame)?)
               running["follow"] = markers / "follow"
               listening += ["follow"]
-              queue.push(Work(task: Follow, marker: markers / "follow", key: "follow"))
+              queue.push(Follow(markers / "follow", "follow"))
               continue
             }
 
@@ -163,7 +170,7 @@ export proc serve(server: mcp.Server, jobs = 8, waiting = 1024, max_frame = 4194
             accepted += 1
             let marker = markers / f"{accepted}"
             running[key] = marker
-            queue.push(Work(task: Perform, request: frame, marker:, key:))
+            queue.push(Perform(Job(request: frame, marker:, key:)))
           }
         }
       }
