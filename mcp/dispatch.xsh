@@ -156,8 +156,9 @@ export pure identity(server: mcp.Server) -> Map[Any] {
 pure complete(registry: Registry, id: Any, body: Map[Any]) -> Map[Any] {
   var result = body
   if "resultType" not in result { result["resultType"] = "complete" }
-  result["_meta"] = protocol.object(body, "_meta").set(protocol.server_key, registry.server_info)
-  protocol.success(id, result)
+  let seen: Map[Any] = if "_meta" in body { protocol.object(body, "_meta") } else { {} }
+  result["_meta"] = seen.set(protocol.server_key, registry.server_info)
+  {jsonrpc: "2.0", id, result}
 }
 
 pure cacheable(registry: Registry, body: Map[Any]) -> Map[Any] {
@@ -291,12 +292,23 @@ proc call_tool(registry: Registry, request: protocol.Frame, call: mcp.Call) -> R
 
   let handler = tool.handler
   let outcome = handler(call)
-  if let refused = refusal(request.id, outcome) { return Ok(refused) }
-  let body = outcome ?? { return Ok(complete(registry, request.id, mcp.failed(.message))) }
-  let broken = broken_output(registry, call.name, body)?
-  if ! broken.is_empty() {
-    let detail = f"Tool {call.name} broke its output schema: {broken.join("; ")}"
-    return Ok(protocol.failure(request.id, protocol.internal_error, detail))
+  let body = match outcome {
+    Ok(found) => found,
+    Err(problem) => {
+      if let refused = refusal(request.id, outcome) { return Ok(refused) }
+      return Ok(complete(registry, request.id, mcp.failed(problem.message)))
+    },
+  }
+  if call.name in registry.outputs {
+    let broken = broken_output(registry, call.name, body)?
+    if ! broken.is_empty() {
+      let detail = f"Tool {call.name} broke its output schema: {broken.join("; ")}"
+      return Ok(protocol.failure(request.id, protocol.internal_error, detail))
+    }
+  }
+
+  if ! ("resultType" in body and body["resultType"] == "input_required") {
+    return Ok(complete(registry, request.id, body))
   }
 
   conclude(registry, request, call, body, time.now())
@@ -486,7 +498,7 @@ export proc answer(
 }
 
 proc route(registry: Registry, request: protocol.Frame, to: link.Link, principal: Map[Any]?) -> Result[Map[Any]] {
-  let {server, offered, ..} = registry
+  let offered = registry.offered
   let feature = match request.method {
     "tools/list" | "tools/call" => "tools",
     "resources/list" | "resources/read" | "resources/templates/list" => "resources",
@@ -502,6 +514,7 @@ proc route(registry: Registry, request: protocol.Frame, to: link.Link, principal
   match request.method {
     "server/discover" => {
       var body: Map[Any] = {supportedVersions: [protocol.version], capabilities: offered}
+      let server = registry.server
       if let text = server.instructions { body["instructions"] = text }
       return Ok(complete(registry, request.id, cacheable(registry, body)))
     }
@@ -511,32 +524,42 @@ proc route(registry: Registry, request: protocol.Frame, to: link.Link, principal
     "prompts/list" => return Ok(page(registry, request, "prompts", registry.listed_prompts))
     "completion/complete" => return complete_argument(registry, request)
     "subscriptions/listen" => {
+      let server = registry.server
       if let watch = server.watch { return listen(registry, request, to, watch) }
       return Ok(protocol.failure(request.id, protocol.method_not_found, "Method not found: subscriptions/listen"))
     }
     else => ()
   }
 
+  let params = request.params
   let target = if request.method == "resources/read" { "uri" } else { "name" }
-  let name = protocol.field(request.params, target).require(Str) ?? { |_|
+  let name = (params.get(target) ?? null).require(Str) ?? { |_|
     return Ok(protocol.failure(request.id, protocol.invalid_params, f"Missing {target}"))
   }
-  let raw = protocol.field(request.params, "arguments")
-  if ! (raw is Null) and ! (raw is Map[Any]) {
-    return Ok(protocol.failure(request.id, protocol.invalid_params, "arguments must be an object"))
+  let none: Map[Any] = {}
+  var args: Map[Any] = {}
+  if "arguments" in params {
+    let raw = params.get("arguments") ?? null
+    if ! (raw is Null) {
+      args = raw.require(Map[Any]) ?? { |_|
+        return Ok(protocol.failure(request.id, protocol.invalid_params, "arguments must be an object"))
+      }
+    }
   }
 
+  let input = if "inputResponses" in params { protocol.object(params, "inputResponses") } else { none }
+  let meta = (params.get("_meta") ?? null).require(Map[Any]) ?? none
   var call = mcp.Call(
     method: request.method,
     name:,
-    args: protocol.object(request.params, "arguments"),
-    input: protocol.object(request.params, "inputResponses"),
-    meta: protocol.object(request.params, "_meta"),
+    args:,
+    input:,
+    meta:,
     principal:,
     link: to,
   )
-  if "requestState" in request.params {
-    let sealed = protocol.field(request.params, "requestState").require(Str) ?? ""
+  if "requestState" in params {
+    let sealed = protocol.field(params, "requestState").require(Str) ?? ""
     let state = seal.open(registry.key, binding(request, principal)?, sealed, time.now()) ?? { |_|
       return Ok(protocol.failure(request.id, protocol.invalid_params, "Invalid requestState"))
     }

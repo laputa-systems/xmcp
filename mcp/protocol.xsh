@@ -105,9 +105,9 @@ export pure decode(text: Str) -> Frame {
   let envelope = value.require(Map[Any]) ?? { |_|
     return refused(failure(null, invalid_request, "Expected one JSON-RPC message"))
   }
-  let raw_id = field(envelope, "id")
+  let raw_id = envelope.get("id") ?? null
   let id: Any = if raw_id is Int or raw_id is Str { raw_id } else { null }
-  if field(envelope, "jsonrpc") != "2.0" {
+  if (envelope.get("jsonrpc") ?? null) != "2.0" {
     return refused(failure(id, invalid_request, "Expected JSON-RPC 2.0"))
   }
 
@@ -116,33 +116,36 @@ export pure decode(text: Str) -> Frame {
     return refused(failure(id, invalid_request, "Missing method"))
   }
 
-  let method = field(envelope, "method").require(Str) ?? { |_|
+  let method = (envelope.get("method") ?? null).require(Str) ?? { |_|
     return refused(failure(id, invalid_request, "Invalid method"))
   }
-  if "params" in envelope and ! (field(envelope, "params") is Map[Any]) {
-    return refused(failure(id, invalid_params, "params must be an object"))
+  var params: Map[Any] = {}
+  if "params" in envelope {
+    params = (envelope.get("params") ?? null).require(Map[Any]) ?? { |_|
+      return refused(failure(id, invalid_params, "params must be an object"))
+    }
   }
 
-  let params = object(envelope, "params")
-  return Frame(kind: Told, method:, params:) unless "id" in envelope
+  let none: Map[Any] = {}
+  return Frame(kind: Told, method:, params:, body: none) unless "id" in envelope
   return refused(failure(null, invalid_request, "Invalid request ID")) when id is Null
-  Frame(kind: Asked, id:, method:, params:)
+  Frame(kind: Asked, id:, method:, params:, body: none)
 }
 
 ## The refusal for a request whose per-request metadata is absent or wrong.
 export pure metadata_refusal(request: Frame) -> Map[Any]? {
-  let meta = field(request.params, "_meta").require(Map[Any]) ?? { |_|
+  let meta = (request.params.get("_meta") ?? null).require(Map[Any]) ?? { |_|
     return failure(request.id, invalid_params, "Missing request metadata")
   }
-  let requested = field(meta, version_key).require(Str) ?? { |_|
+  let requested = (meta.get(version_key) ?? null).require(Str) ?? { |_|
     return failure(request.id, invalid_params, f"Missing {version_key}")
   }
   return version_refusal(request.id, requested, [version]) when requested != version
-  if ! (field(meta, capabilities_key) is Map[Any]) {
+  if ! ((meta.get(capabilities_key) ?? null) is Map[Any]) {
     return failure(request.id, invalid_params, f"Missing {capabilities_key}")
   }
 
-  if client_key in meta and ! (field(meta, client_key) is Map[Any]) {
+  if client_key in meta and ! ((meta.get(client_key) ?? null) is Map[Any]) {
     return failure(request.id, invalid_params, f"Invalid {client_key}")
   }
 

@@ -210,7 +210,7 @@ export pure content(blocks: List[Map[Any]]) -> Map[Any] {
 
 ## A tool reply of one text block.
 export pure text(value: Str) -> Map[Any] {
-  content([text_block(value)])
+  {content: [{type: "text", text: value}], isError: false}
 }
 
 ## A tool reply carrying a typed value, with its JSON text for older clients.
