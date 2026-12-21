@@ -734,18 +734,6 @@ pure shape_named(name: Any) -> Shape? {
   }
 }
 
-pure fits(kind: Shape, value: Any) -> Bool {
-  match kind {
-    Nothing => value is Null
-    Truth => value is Bool
-    Members => value is Map[Any]
-    Items => value is List[Any]
-    Text => value is Str
-    Numeric => number(value) != null
-    Whole => if let n = number(value) { whole(n) } else { false }
-  }
-}
-
 pure slot_for(name: Str, schema: Any) -> Result[Slot] {
   let place = "/" + escaped(name)
   let general = General(place, schema)
@@ -807,15 +795,24 @@ pure plan_for(schema: Map[Any]) -> Result[Plan?] {
 
 pure typed_as(kinds: List[Shape], member: Any) -> Bool {
   for kind in kinds {
-    return true when fits(kind, member)
+    let fits = match kind {
+      Nothing => member is Null,
+      Truth => member is Bool,
+      Members => member is Map[Any],
+      Items => member is List[Any],
+      Text => member is Str,
+      Numeric => number(member) != null,
+      Whole => if let n = number(member) { whole(n) } else { false },
+    }
+    return true when fits
   }
 
   kinds.is_empty()
 }
 
-pure simple_issues(plain: Plain, member: Any) -> List[Str] {
+pure simple_issues(plain: Plain, member: Any, fitted: Bool) -> List[Str] {
   let found: List[Str] = collect {
-    if ! typed_as(plain.kinds, member) { yield @issue(plain.place, f"expected {plain.wanted}") }
+    yield @issue(plain.place, f"expected {plain.wanted}") unless fitted
     if let listed = plain.allowed {
       if ! (listed |> any { |item| same(item, member) }) {
         yield @issue(plain.place, "is not one of the allowed values")
@@ -841,8 +838,11 @@ pure planned(context: Checked, plan: Plan, value: Map[Any]) -> Result[List[Str],
         match plan.slots.get(name)? {
           Simple(plain) => {
             used += plain.cost
-            let wrong = simple_issues(plain, member)
-            if ! wrong.is_empty() { issues = joined(issues, wrong) }
+            let fitted = typed_as(plain.kinds, member)
+            if ! fitted or plain.allowed != null {
+              let wrong = simple_issues(plain, member, fitted)
+              if ! wrong.is_empty() { issues = joined(issues, wrong) }
+            }
           }
           General(place, schema) => {
             if limit == 0 { limit = least_work + work_per_value * extent(value) }

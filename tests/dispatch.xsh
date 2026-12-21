@@ -89,3 +89,101 @@ test test_sealed_state_continues_only_the_same_request_by_the_same_caller {
     assert "result" in reply == accepted
   }
 }
+
+proc echo(call: mcp.Call) -> Result[Map[Any], Error] {
+  Ok({
+    content: [],
+    isError: false,
+    structuredContent: {name: call.name, args: call.args, input: call.input, meta: call.meta},
+    _meta: {kept: true},
+  })
+}
+
+proc broken(call: mcp.Call) -> Result[Map[Any], Error] {
+  Err(error.failure(f"{call.name} failed"))
+}
+
+proc rejects(call: mcp.Call) -> Result[Map[Any], Error] {
+  Err(mcp.Refusal.Invalid(f"{call.name} was refused"))
+}
+
+proc plain(call: mcp.Call) -> Result[Map[Any], Error] {
+  Ok(mcp.text(call.name))
+}
+
+proc needs_form(call: mcp.Call) -> Result[Map[Any], Error] {
+  Ok(mcp.ask({form: mcp.elicit(call.name, {type: "object", properties: {}})}))
+}
+
+pure outputs() -> mcp.Server {
+  let shape: Map[Any] = {type: "object", properties: {answer: {type: "integer"}}, required: ["answer"]}
+  mcp.server(
+    "t",
+    "1",
+    tools: [
+      mcp.tool("echo", "", echo),
+      mcp.tool("broken", "", broken),
+      mcp.tool("refused", "", rejects),
+      mcp.tool("plain", "", plain),
+      mcp.tool("needs_form", "", needs_form),
+      mcp.tool("typed", "", plain, output: shape),
+    ],
+  )
+}
+
+test test_a_call_carries_its_members_to_the_handler_and_back {
+  let registry = dispatch.prepare(outputs(), random.secure_bytes(32)?)?
+  let sent: Map[Any] = {
+    name: "echo",
+    arguments: {a: 1},
+    inputResponses: {r: {action: "accept"}},
+    _meta: {"io.modelcontextprotocol/clientCapabilities": {}, trace: "t"},
+  }
+  let result = protocol.object(ask(registry, "tools/call", sent)?, "result")
+  let seen = protocol.object(result, "structuredContent")
+  assert seen.get("name")? == "echo"
+  assert protocol.object(seen, "args").get("a")? == 1
+  assert protocol.object(protocol.object(seen, "input"), "r").get("action")? == "accept"
+  assert protocol.object(seen, "meta").get("trace")? == "t"
+  assert result.get("resultType")? == "complete"
+  let returned = protocol.object(result, "_meta")
+  assert returned.get("kept")? == true
+  assert protocol.server_key in returned
+  let bare = protocol.object(ask(registry, "tools/call", {name: "echo", arguments: null})?, "result")
+  assert protocol.object(protocol.object(bare, "structuredContent"), "args").is_empty()
+}
+
+test test_a_call_is_refused_for_what_it_names_or_carries {
+  let registry = dispatch.prepare(outputs(), random.secure_bytes(32)?)?
+  let cases: List[Map[Any]] = [{}, {name: 3}, {name: "echo", arguments: []}, {name: "echo", arguments: "x"}]
+  for params in cases {
+    let reply = protocol.object(ask(registry, "tools/call", params)?, "error")
+    assert reply.get("code")? == protocol.invalid_params
+  }
+}
+
+test test_a_failing_handler_is_told_to_the_model_or_the_client {
+  let registry = dispatch.prepare(outputs(), random.secure_bytes(32)?)?
+  let failed = protocol.object(ask(registry, "tools/call", {name: "broken"})?, "result")
+  assert failed.get("isError")? == true
+  assert failed.get("resultType")? == "complete"
+  let refusal = protocol.object(ask(registry, "tools/call", {name: "refused"})?, "error")
+  assert refusal.get("code")? == protocol.invalid_params
+}
+
+test test_an_output_schema_is_checked_only_for_tools_that_declare_one {
+  let registry = dispatch.prepare(outputs(), random.secure_bytes(32)?)?
+  let free = protocol.object(ask(registry, "tools/call", {name: "plain"})?, "result")
+  assert free.get("isError")? == false
+  let broke = protocol.object(ask(registry, "tools/call", {name: "typed"})?, "error")
+  assert broke.get("code")? == protocol.internal_error
+}
+
+test test_a_request_for_input_needs_the_capability {
+  let registry = dispatch.prepare(outputs(), random.secure_bytes(32)?)?
+  let without = protocol.object(ask(registry, "tools/call", {name: "needs_form"})?, "error")
+  assert without.get("code")? == protocol.missing_capability
+  let declared: Map[Any] = {"io.modelcontextprotocol/clientCapabilities": {elicitation: {}}}
+  let granted = protocol.object(ask(registry, "tools/call", {name: "needs_form", _meta: declared})?, "result")
+  assert granted.get("resultType")? == "input_required"
+}

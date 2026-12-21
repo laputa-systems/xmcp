@@ -57,7 +57,12 @@ proc read_frames(rest: Bytes, max_frame: Int) -> Result[Done] {
 }
 
 proc reply_to(settings: Settings, request: protocol.Frame, to: link.Link) -> Result[Map[Any]] {
-  let modern = protocol.version_key in protocol.object(request.params, "_meta")
+  let meta: Map[Any] = if "_meta" in request.params {
+    (request.params.get("_meta") ?? null).require(Map[Any]) ?? { |_| {} }
+  } else {
+    {}
+  }
+  let modern = protocol.version_key in meta
   if ! modern and settings.session.exists() {
     return legacy.answer(settings.registry, settings.session, request, to)
   }
@@ -79,21 +84,17 @@ proc perform(settings: Settings, work: Work) -> Result[Done] {
       Ok(Finished(key))
     }
     Perform(call) => {
+      # A marker appears when its call should stop: empty when the client canceled the
+      # call, and `at_end` when input ended and a reply may still be read.
       let to = link.Stdio(call.marker)
       let request = call.request
-      return Ok(Finished(call.key)) when unwanted(call.marker)
+      return Ok(Finished(call.key)) when call.marker.exists() and call.marker.read_text()? == ""
       let replies = [request] |> par-map(jobs: 1, settle: true) { |asked| reply_to(settings, asked, to)? }
       let reply = replies[0] ?? { protocol.failure(request.id, protocol.internal_error, .message) }
-      if ! unwanted(call.marker) { link.send(to, reply) }
+      if ! (call.marker.exists() and call.marker.read_text()? == "") { link.send(to, reply) }
       Ok(Finished(call.key))
     }
   }
-}
-
-# A marker appears when its call should stop: empty when the client canceled the
-# call, and `at_end` when input ended and a reply may still be read.
-proc unwanted(marker: Path) -> Result[Bool] {
-  Ok(marker.exists()? and marker.read_text()? == "")
 }
 
 ## Serve until stdin closes and every accepted call has finished. At most
@@ -113,7 +114,7 @@ export proc serve(server: mcp.Server, jobs = 8, waiting = 1024, max_frame = 4194
       let frames = match done {
         Finished(key) => {
           running = running.remove(key)
-          listening = listening |> where . != key
+          if key in listening { listening = listening |> where . != key }
           continue
         },
         Reading(frames, rest) => {
