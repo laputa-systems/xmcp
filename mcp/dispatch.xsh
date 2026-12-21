@@ -19,6 +19,7 @@ export type Registry = {
   inputs: Map[schema.Checked],
   outputs: Map[schema.Checked],
   mirrors: Map[List[headers.Mirror]],
+  tools: Map[mcp.Tool],
   offered: Map[Any],
   templates: List[TemplateEntry],
   listed_tools: List[Map[Any]],
@@ -48,6 +49,7 @@ export pure prepare(server: mcp.Server, key: Bytes) -> Result[Registry, Error] {
   var inputs: Map[schema.Checked] = {}
   var outputs: Map[schema.Checked] = {}
   var mirrors: Map[List[headers.Mirror]] = {}
+  var tools: Map[mcp.Tool] = {}
   let listed_tools: List[Map[Any]] = collect {
     for tool in server.tools {
       guard rx"^[A-Za-z0-9_.-]{1,128}$".matches(tool.name) else {
@@ -59,6 +61,7 @@ export pure prepare(server: mcp.Server, key: Bytes) -> Result[Registry, Error] {
         return Err(error.failure(f"tool {tool.name}: the input schema must describe an object"))
       }
 
+      tools[tool.name] = tool
       inputs[tool.name] = checked(tool.name, "input", tool.input)?
       mirrors[tool.name] = headers.mirrors(tool.input)?
       var listed: Map[Any] = {name: tool.name, description: tool.description, inputSchema: tool.input}
@@ -106,6 +109,7 @@ export pure prepare(server: mcp.Server, key: Bytes) -> Result[Registry, Error] {
       inputs:,
       outputs:,
       mirrors:,
+      tools:,
       offered: capabilities(server),
       templates:,
       listed_tools:,
@@ -273,27 +277,27 @@ pure broken_output(registry: Registry, name: Str, body: Map[Any]) -> Result[List
 }
 
 proc call_tool(registry: Registry, request: protocol.Frame, call: mcp.Call) -> Result[Map[Any]] {
-  for tool in registry.server.tools {
-    guard tool.name == call.name else { continue }
-    let wrong = schema.violations(registry.inputs.get(call.name)?, call.args)?
-    if ! wrong.is_empty() {
-      return Ok(complete(registry, request.id, mcp.failed(f"Invalid arguments: {wrong.join("; ")}")))
-    }
-
-    let handler = tool.handler
-    let outcome = handler(call)
-    if let refused = refusal(request.id, outcome) { return Ok(refused) }
-    let body = outcome ?? { return Ok(complete(registry, request.id, mcp.failed(.message))) }
-    let broken = broken_output(registry, call.name, body)?
-    if ! broken.is_empty() {
-      let detail = f"Tool {call.name} broke its output schema: {broken.join("; ")}"
-      return Ok(protocol.failure(request.id, protocol.internal_error, detail))
-    }
-
-    return conclude(registry, request, call, body, time.now())
+  guard call.name in registry.tools else {
+    return Ok(protocol.failure(request.id, protocol.invalid_params, f"Unknown tool: {call.name}"))
   }
 
-  Ok(protocol.failure(request.id, protocol.invalid_params, f"Unknown tool: {call.name}"))
+  let tool = registry.tools.get(call.name)?
+  let wrong = schema.violations(registry.inputs.get(call.name)?, call.args)?
+  if ! wrong.is_empty() {
+    return Ok(complete(registry, request.id, mcp.failed(f"Invalid arguments: {wrong.join("; ")}")))
+  }
+
+  let handler = tool.handler
+  let outcome = handler(call)
+  if let refused = refusal(request.id, outcome) { return Ok(refused) }
+  let body = outcome ?? { return Ok(complete(registry, request.id, mcp.failed(.message))) }
+  let broken = broken_output(registry, call.name, body)?
+  if ! broken.is_empty() {
+    let detail = f"Tool {call.name} broke its output schema: {broken.join("; ")}"
+    return Ok(protocol.failure(request.id, protocol.internal_error, detail))
+  }
+
+  conclude(registry, request, call, body, time.now())
 }
 
 proc finish(
