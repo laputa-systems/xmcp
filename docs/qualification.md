@@ -42,26 +42,23 @@ printed, and all of them belong to extensions the [ledger](parity.md#extensions)
 
 ## Last run
 
-2026-12-21, with XSH release-6c3cd5e98272001908f5612e24573e5320658af4, the pair [sources.lock.json](../sources.lock.json)
+2026-12-21, with XSH release-915295bfe7c75b60eeab35b65f396ce2c59b8791, the pair [sources.lock.json](../sources.lock.json)
 pins. Its six tool assets matched their sidecar digests and GitHub's asset digests before the pin moved, and the two
-Linux x86-64 files matched the recorded sizes and were checked again by `dev/acquire`. The previous record used release-763c36a8.
-The release carries [XSH #958](https://github.com/laputa-systems/xsh/pull/958), which lowers the concatenation of lists
-of records that hold a `proc`, and [XSH #959](https://github.com/laputa-systems/xsh/pull/959), which keeps `par-map`
-worker threads between stages. xmcp carried no workaround for the first, so no code changed. The repro that
-[xmcp #8](https://github.com/laputa-systems/xmcp/pull/8) filed fails with `compact.indexed-build` on 763c36a8 and prints 4 on
-6c3cd5e9.
+Linux x86-64 files matched the recorded sizes and were checked again by `dev/acquire`. The previous record used release-6c3cd5e9.
+The release carries [XSH #970](https://github.com/laputa-systems/xsh/pull/970), which shares the environment between
+`par-map` items, so each stdio call starts its stage with less work. It also carries CI and tooling changes and
+`Float` `acos`, `asin` and `atan`, none of which xmcp uses. No xmcp code changed.
 
 | Host | Native tests | Official SDKs and conformance | Where it ran |
 | --- | --- | --- | --- |
-| Linux x86-64, musl build | 57 pass | pass | this host, and hosted CI |
-| Linux arm64, musl build | pass, hosted CI only | pass, hosted CI only | hosted CI, run 50785590185 |
-| macOS arm64 | pass, hosted CI only | pass, hosted CI only | hosted CI, run 50785590185 |
+| Linux x86-64, musl build | 65 pass | pass | this host, and hosted CI |
+| Linux arm64, musl build | pass, hosted CI only | pass, hosted CI only | hosted CI on xmcp #13 |
+| macOS arm64 | pass, hosted CI only | pass, hosted CI only | hosted CI on xmcp #13 |
 
 Nothing was built or run on a Mac or on arm64 hardware for this record. Linux x86-64 ran `xsht fmt --check`, `check` and
-`lint` (no findings), `xsht test` (57 pass), all of `dev/qualify.xsh`, and both JSON Schema suites at revision
-`b529d5fb`, with Node.js 26.14.0. The archive built by `dev/package.xsh` at 544610d served a tool over stdio in a
-network namespace whose only interface was a down loopback. Hosted CI ran the same native tests and `dev/qualify.xsh` on all three hosts, and
-every job passed.
+`lint` (no findings), `xsht test` (65 pass), all of `dev/qualify.xsh`, and both JSON Schema suites at revision
+`b529d5fb`, with Node.js 26.14.0. Hosted CI ran the same native tests and `dev/qualify.xsh` on all three hosts, and
+every job passed. The offline archive check below was not repeated on this pin.
 
 | Suite | Checks passed | Checks failed |
 | --- | --- | --- |
@@ -127,6 +124,21 @@ Over HTTP:
 | Library | 47 KB archive, 3,500 lines of XSH | 33 MiB, 18 packages |
 | Runtime | XSH, one 23 to 33 MB file | Node.js, 147 MB on macOS |
 
+### Linux x86-64, XSH 915295bf, 2026-12-21
+
+The same xmcp tree (6a1a4e6) ran on XSH 6c3cd5e9 and on 915295bf, which carries [XSH #970](https://github.com/laputa-systems/xsh/pull/970).
+User instructions per call over stdio, counted with `perf stat -e instructions:u` around the server alone on
+`fixtures/bench.xsh`, with a serial driver, 2,048 calls minus a run of none, five runs each, alternating, inside the bench
+admission class and with the prepared-program cache off: 1,303,686 to 1,303,828 on 6c3cd5e9 and 1,207,719 to 1,207,761 on
+915295bf, 7.4% fewer. The ratio was 0.926 in every run. A run with no calls cost 705.0 million on the old release and
+705.1 million on the new, so startup did not move. The count is deterministic to 0.01%.
+
+`dev/oracle/bench.mjs --subjects` ran both releases in 15 alternating rounds on a host with a load average of 6 to 7 on 32
+cores, without the cache and without the official SDK. Over stdio the median per-pair ratios were 0.95 for CPU per call
+(range 0.82 to 1.06), 1.09 for calls one at a time (0.94 to 1.79) and 1.01 for calls 32 at a time (0.73 to 1.22); over HTTP
+1.02, 0.96 and 0.98. Each is inside its range, so only the instruction count decides this record, and the timing does not
+confirm or contradict it. Peak memory did not move: 57.4 and 57.7 MiB over stdio.
+
 ### Linux x86-64, dispatch cost, 2026-12-21
 
 A profile of the stdio path on the shipped XSH 6c3cd5e9 put about 80% of the 1.7 million user instructions per call in xmcp's
@@ -175,9 +187,9 @@ Over HTTP:
   2.0 times the CPU per call (2.5 before), and
   1.39 times its throughput at 32 at a time (1.06 before).
 - **Over HTTP** the same code paths run, so CPU per call falls 20% and throughput rises 13% one at a time and 8% at 32 at a time.
-- **The shipped XSH has not changed.** [XSH #970](https://github.com/laputa-systems/xsh/pull/970), which shares the environment
-  between `par-map` items, is merged and not yet in a release; with it, a profiling build counted a further 7% fewer
-  instructions per call, so these figures do not include it.
+- **The shipped XSH had not changed.** [XSH #970](https://github.com/laputa-systems/xsh/pull/970), which shares the environment
+  between `par-map` items, was merged and not yet in a release; with it, a profiling build counted a further 7% fewer
+  instructions per call, so these figures do not include it. [XSH 915295bf](#linux-x86-64-xsh-915295bf-2026-12-21) carries it.
 - **What remains** is mostly XSH's cost per call: the stdio path still makes about 30 calls and constructs several records per
   request, and each `par-map` item costs about 40,000 to 60,000 instructions to start.
 
