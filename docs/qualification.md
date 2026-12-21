@@ -50,10 +50,10 @@ pin moved. The previous record used release-8a71ca7d.
 | --- | --- | --- | --- |
 | Linux x86-64, musl build | 54 pass | pass | this host, and hosted CI |
 | Linux arm64, musl build | 54 pass | pass | an Alpine 3.25 container on arm64 Linux with Node.js 26.15.1, and hosted CI |
-| macOS arm64 | not run locally | hosted CI only | hosted CI |
+| macOS arm64 | pass, hosted CI only | pass, hosted CI only | hosted CI, run 50728840930 |
 
-Nothing was built or run on a Mac for this record. Hosted CI runs the same native tests and the same
-`dev/qualify.xsh` on all three hosts, with Node.js 26.13.1.
+Nothing was built or run on a Mac for this record. Hosted CI ran the same native tests and the same
+`dev/qualify.xsh` on all three hosts, with Node.js 26.13.1, and every job passed.
 
 | Suite | Checks passed | Checks failed |
 | --- | --- | --- |
