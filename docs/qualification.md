@@ -42,18 +42,24 @@ printed, and all of them belong to extensions the [ledger](parity.md#extensions)
 
 ## Last run
 
-2026-12-21, with XSH release-763c36a8c006d6b7c52d57a63076a31ebd8ccd4c, the pair [sources.lock.json](../sources.lock.json)
-pins. Its six tool assets matched their sidecar digests, GitHub's asset digests and the recorded sizes before the
-pin moved. The previous record used release-8a71ca7d.
+2026-12-21, with XSH release-6c3cd5e98272001908f5612e24573e5320658af4, the pair [sources.lock.json](../sources.lock.json)
+pins. Its six tool assets matched their sidecar digests and GitHub's asset digests before the pin moved, and the two
+Linux x86-64 files matched the recorded sizes and were checked again by `dev/acquire`. The previous record used release-763c36a8.
+The release carries [XSH #958](https://github.com/laputa-systems/xsh/pull/958), which lowers the concatenation of lists
+of records that hold a `proc`, and [XSH #959](https://github.com/laputa-systems/xsh/pull/959), which keeps `par-map`
+worker threads between stages. xmcp carried no workaround for the first, so no code changed. The repro that
+[xmcp #8](https://github.com/laputa-systems/xmcp/pull/8) filed fails with `compact.indexed-build` on 763c36a8 and prints 4 on
+6c3cd5e9.
 
 | Host | Native tests | Official SDKs and conformance | Where it ran |
 | --- | --- | --- | --- |
 | Linux x86-64, musl build | 57 pass | pass | this host, and hosted CI |
-| Linux arm64, musl build | 57 pass | pass | the node:26-alpine container (Node.js 26.15.1) on arm64 Linux, and hosted CI |
-| macOS arm64 | pass, hosted CI only | pass, hosted CI only | hosted CI, run 50731664098 |
+| Linux arm64, musl build | pass, hosted CI only | pass, hosted CI only | hosted CI |
+| macOS arm64 | pass, hosted CI only | pass, hosted CI only | hosted CI |
 
-Nothing was built or run on a Mac for this record. Hosted CI ran the same native tests and the same
-`dev/qualify.xsh` on all three hosts, with Node.js 26.13.1, and every job passed.
+Nothing was built or run on a Mac or on arm64 hardware for this record. Linux x86-64 ran `xsht fmt --check`, `check` and
+`lint` (no findings), `xsht test` (57 pass), all of `dev/qualify.xsh`, and both JSON Schema suites at revision
+`b529d5fb`, with Node.js 26.14.0.
 
 | Suite | Checks passed | Checks failed |
 | --- | --- | --- |
@@ -64,11 +70,9 @@ Nothing was built or run on a Mac for this record. Hosted CI ran the same native
 | JSON Schema 2020-12 | 1053 | 0, and 71 schemas refused |
 | JSON Schema draft-07 | 781 | 0, and 37 schemas refused |
 
-Every count equals the previous run's, and the per-call reductions below left them unchanged. The Linux x86-64 and arm64
-runs each did the whole of `dev/qualify.xsh` and both JSON Schema suites at revision `b529d5fb`, on the revision
-that carries those changes.
+Every count equals the previous run's.
 
-The release archive installs offline. In an Alpine 3.22 container on arm64 with no network, Node.js, Python or
+The previous record, on release-763c36a8, installed the release archive offline. In an Alpine 3.22 container on arm64 with no network, Node.js, Python or
 curl, the archive built by `dev/package.xsh` and the pinned `xsh` served and called tools over stdio and HTTP.
 On x86-64 the same archive was built and a tool called over stdio in a network namespace with no interface.
 
@@ -120,6 +124,58 @@ Over HTTP:
 | --- | --- | --- |
 | Library | 47 KB archive, 3,500 lines of XSH | 33 MiB, 18 packages |
 | Runtime | XSH, one 23 to 33 MB file | Node.js, 147 MB on macOS |
+
+### Linux x86-64, XSH 6c3cd5e9, 2026-12-21
+
+`dev/oracle/bench.mjs --subjects` ran xmcp at 196338b on the previous XSH pin (763c36a8), the same xmcp on the new pin
+(6c3cd5e9, which carries [XSH #959](https://github.com/laputa-systems/xsh/pull/959)), and the official v2 server in 15
+alternating rounds of 2,000 calls one at a time and 2,000 calls 32 at a time per transport, inside the bench admission
+class. The first server of each round rotates. The host was shared: the one-minute load average sampled every 20 seconds
+was 3.2 to 5.9 on 32 cores, and the fifteen-minute average 6.1 to 6.2. The run took about 90 seconds, so this is a short
+window; compare per-pair ratios. Figures are medians, and the ratio columns hold the median of the 15 per-pair ratios and,
+in brackets, their range. The driver verifies every reply and uses neither SDK's client.
+
+Over stdio:
+
+| | Before: XSH 763c36a8 | After: XSH 6c3cd5e9 | After over before, per pair | Official SDK |
+| --- | --- | --- | --- | --- |
+| Ready, ms | 8.38 | 7.88 | 0.98 (0.71–1.08) | 138 |
+| Idle memory, MiB | 20.1 | 20.1 | 1.00 (1.00–1.02) | 113 |
+| Peak memory, MiB | 32.9 | 28.4 | 0.85 (0.80–1.00) | 219 |
+| Calls one at a time, per s | 3,680 | 4,746 | 1.34 (0.87–1.40) | 11,784 |
+| Same, p50 ms | 0.26 | 0.20 | 0.77 (0.72–0.87) | 0.06 |
+| Same, p99 ms | 0.50 | 0.37 | 0.71 (0.60–3.79) | 0.27 |
+| Calls 32 at a time, per s | 13,532 | 18,394 | 1.36 (1.09–1.48) | 18,529 |
+| Same, p99 ms | 2.87 | 2.41 | 0.86 (0.65–0.94) | 4.17 |
+| CPU per call, µs | 420 | 293 | 0.69 (0.63–0.81) | 108 |
+
+Over HTTP:
+
+| | Before: XSH 763c36a8 | After: XSH 6c3cd5e9 | After over before, per pair | Official SDK |
+| --- | --- | --- | --- | --- |
+| Ready, ms | 8.09 | 8.01 | 0.99 (0.67–1.18) | 149 |
+| Idle memory, MiB | 22.5 | 22.4 | 1.00 (0.99–1.00) | 118 |
+| Peak memory, MiB | 23.9 | 23.9 | 1.00 (1.00–1.00) | 307 |
+| Calls one at a time, per s | 3,019 | 2,996 | 0.99 (0.85–1.27) | 2,261 |
+| Same, p50 ms | 0.32 | 0.31 | 1.00 (0.78–1.22) | 0.34 |
+| Same, p99 ms | 0.54 | 0.50 | 1.01 (0.55–1.28) | 2.22 |
+| Calls 32 at a time, per s | 10,839 | 11,060 | 1.01 (0.86–1.28) | 3,389 |
+| Same, p99 ms | 6.25 | 5.47 | 0.95 (0.50–1.18) | 33.7 |
+| CPU per call, µs | 408 | 408 | 1.01 (0.93–1.07) | 498 |
+
+- **The new XSH helps stdio only.** Each stdio call runs through a one-item `par-map` for crash isolation, and the
+  release keeps that stage's worker thread instead of starting one per call. CPU per call falls 31%, and throughput one
+  at a time and 32 at a time rises 34% and 36%. HTTP accepts connections on its own workers and does not pass through
+  the stage per request, so it did not move. [XSH #959](https://github.com/laputa-systems/xsh/pull/959) measured
+  468 to 360 µs on the same fixture, on another run of the host.
+- **Against the official SDK over stdio**, xmcp now has 2.5 times fewer calls per second one at a time (3.2 times before
+  #959) and 2.7 times the CPU per call (3.9 times before). At 32 at a time it reaches 0.97 of the SDK's throughput
+  with a 0.60 times p99. Over HTTP it has 1.3 times the throughput one at a time and 3.1 times at 32 at a time, with
+  0.80 times the CPU per call.
+- **Memory is flat.** After 20,000 calls the resident size had stopped growing: 26.5 MiB over stdio on the new pin
+  (33.0 on the old) and 24 over HTTP, against 278 and 338 MiB for the official server.
+- **Not measured here:** instructions per call, which the previous section recorded with `perf stat`; the
+  top of the stdio p99 range, 3.79, is a single pair.
 
 ### Linux x86-64 on the production host, 2026-12-21
 
