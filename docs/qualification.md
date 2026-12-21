@@ -172,7 +172,11 @@ runs each, which are deterministic to under 1%:
 - **The new XSH helps stdio most.** One call costs 16% less CPU time and 6% fewer instructions, and one-at-a-time
   throughput rises 29%. The threads created per call fall from 3 to 1 and the system calls per call from 62 to 31,
   five of which are the removed file lock.
-- **It also more than doubles context switches per call**, from 2.6 to 5.9.
+- **The context switch rows are not comparable across XSH releases.** `bench.mjs` summed `ctxt_switches` over the
+  threads alive when it sampled. Before XSH #925, work-list items ran on threads that exited, so their switches were
+  never counted; since #925 the workers stay alive and their waits count. Whole-process counts from `wait4` show
+  1.06 times as many switches on a work-list loop and 0.96 times on this bench fixture between the two pins
+  ([XSH #959](https://github.com/laputa-systems/xsh/pull/959)). `bench.mjs` no longer reports the column.
 - **`unix.write_all_fd` is worth 1.7% of the instructions** and two file operations per reply, with no change in
   latency beyond the spread.
 - **HTTP is unchanged.** Its workers accept connections and do not pass through a work list per request.
