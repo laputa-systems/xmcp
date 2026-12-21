@@ -39,7 +39,7 @@ export proc open(registry: dispatch.Registry, session: Path, request: protocol.F
   (session / "client").write(json.encode({capabilities})?)
   var result: Map[Any] = {
     protocolVersion: version,
-    capabilities: dispatch.capabilities(registry.server),
+    capabilities: registry.offered,
     serverInfo: dispatch.identity(registry.server),
   }
   let instructions = registry.server.instructions
@@ -157,7 +157,7 @@ export proc answer(
   to: link.Link,
   principal: Map[Any]? = null,
 ) -> Result[Map[Any], Error] {
-  let offered = dispatch.capabilities(registry.server)
+  let offered = registry.offered
   match request.method {
     "ping" => return Ok(protocol.success(request.id, {}))
     "logging/setLevel" => {
@@ -192,7 +192,7 @@ proc relay(registry: dispatch.Registry, session: Path, to: link.Link, watch: mcp
   while ! link.canceled(to) {
     time.sleep(watch_interval)
     let next = watch(current.cursor)?
-    let offered = dispatch.capabilities(registry.server)
+    let offered = registry.offered
     let changes: Map[Bool] = {tools: next.tools, prompts: next.prompts, resources: next.resources}
     for kind in changes.keys() {
       if changes.get(kind) and kind in offered {

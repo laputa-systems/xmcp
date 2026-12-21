@@ -19,6 +19,7 @@ export type Registry = {
   inputs: Map[schema.Checked],
   outputs: Map[schema.Checked],
   mirrors: Map[List[headers.Mirror]],
+  offered: Map[Any],
   templates: List[TemplateEntry],
   listed_tools: List[Map[Any]],
   listed_resources: List[Map[Any]],
@@ -105,6 +106,7 @@ export pure prepare(server: mcp.Server, key: Bytes) -> Result[Registry, Error] {
       inputs:,
       outputs:,
       mirrors:,
+      offered: capabilities(server),
       templates:,
       listed_tools:,
       listed_resources:,
@@ -429,8 +431,7 @@ pure subscribed(filter: Map[Any], changes: mcp.Changes, id: Any) -> List[Map[Any
   notices
 }
 
-pure honored(server: mcp.Server, filter: Map[Any]) -> Map[Any] {
-  let offered = capabilities(server)
+pure honored(offered: Map[Any], filter: Map[Any]) -> Map[Any] {
   var kept: Map[Any] = {}
   for capability in ["tools", "prompts", "resources"] {
     let member = f"{capability}ListChanged"
@@ -446,7 +447,7 @@ proc listen(registry: Registry, request: protocol.Frame, to: link.Link, watch: m
   let requested = protocol.field(request.params, "notifications").require(Map[Any]) ?? { |_|
     return Ok(protocol.failure(request.id, protocol.invalid_params, "notifications must be an object"))
   }
-  let filter = honored(registry.server, requested)
+  let filter = honored(registry.offered, requested)
   var current = watch("")?
   let meta: Map[Any] = {}
   let tagged = meta.set(protocol.subscription_key, request.id)
@@ -480,7 +481,7 @@ export proc answer(
 
 proc route(registry: Registry, request: protocol.Frame, to: link.Link, principal: Map[Any]?) -> Result[Map[Any]] {
   let server = registry.server
-  let offered = capabilities(server)
+  let offered = registry.offered
   let feature = match request.method {
     "tools/list" | "tools/call" => "tools",
     "resources/list" | "resources/read" | "resources/templates/list" => "resources",
