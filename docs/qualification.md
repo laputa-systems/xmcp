@@ -30,7 +30,7 @@ xsht test                                        # native tests, no Node.js
 pnpm --dir dev/oracle install --frozen-lockfile
 xsh dev/qualify.xsh                              # both SDKs and the conformance suite
 xsh dev/schema-suite.xsh -- JSON-Schema-Test-Suite/validation/tests 2020
-node dev/oracle/bench.mjs > bench.json           # comparison with the official v2 server
+node dev/oracle/bench.mjs > bench.json           # comparison with the official v2 server; --subjects FILE names others
 ```
 
 `dev/qualify.xsh` connects each official SDK to xmcp as client and as server, over stdio and over HTTP,
@@ -42,13 +42,18 @@ printed, and all of them belong to extensions the [ledger](parity.md#extensions)
 
 ## Last run
 
-2026-12-20, with the pinned XSH release. Each host ran natively.
+2026-12-21, with XSH release-763c36a8c006d6b7c52d57a63076a31ebd8ccd4c, the pair [sources.lock.json](../sources.lock.json)
+pins. Its six tool assets matched their sidecar digests, GitHub's asset digests and the recorded sizes before the
+pin moved. The previous record used release-8a71ca7d.
 
-| Host | Native tests | Official SDKs and conformance |
-| --- | --- | --- |
-| macOS arm64 | 54 pass | pass, locally and in hosted CI |
-| Linux arm64, musl build | 54 pass | pass, in an Alpine container and in hosted CI |
-| Linux x86-64, musl build | 54 pass | pass, in hosted CI |
+| Host | Native tests | Official SDKs and conformance | Where it ran |
+| --- | --- | --- | --- |
+| Linux x86-64, musl build | 54 pass | pass | this host, and hosted CI |
+| Linux arm64, musl build | 54 pass | pass | an Alpine 3.25 container on arm64 Linux with Node.js 26.15.1, and hosted CI |
+| macOS arm64 | not run locally | hosted CI only | hosted CI |
+
+Nothing was built or run on a Mac for this record. Hosted CI runs the same native tests and the same
+`dev/qualify.xsh` on all three hosts, with Node.js 26.13.1.
 
 | Suite | Checks passed | Checks failed |
 | --- | --- | --- |
@@ -59,17 +64,16 @@ printed, and all of them belong to extensions the [ledger](parity.md#extensions)
 | JSON Schema 2020-12 | 1053 | 0, and 71 schemas refused |
 | JSON Schema draft-07 | 781 | 0, and 37 schemas refused |
 
-A refused schema uses something xmcp does not enforce, such as a remote reference. It is an error, never a
-silent pass.
+Every count equals the previous run's. The Linux x86-64 and arm64 runs each did the whole of `dev/qualify.xsh`
+and both JSON Schema suites at revision `b529d5fb`.
 
-The read-only fleet workload is `examples/pins.xsh`, which answers from the `sources.lock.json` files of real
-checkouts: it listed 12 projects and 1,747 pinned inputs under `~/repos/laputa-systems`.
+The release archive installs offline. In an Alpine 3.22 container on arm64 with no network, Node.js, Python or
+curl, the archive built by `dev/package.xsh` and the pinned `xsh` served and called tools over stdio and HTTP.
+On x86-64 the same archive was built and a tool called over stdio in a network namespace with no interface.
 
-The release archive installs offline. In an Alpine container without a network, Node.js or Python, the archive and
-the pinned `xsh` served and called tools over stdio and HTTP. On macOS the same held over stdio with the network
-denied.
-
-Not tried: a public network, a real authorization server, and the browser step of `--login` with a person.
+Not repeated: the read-only fleet workload (`examples/pins.xsh` over real checkouts), which `xsht test` still covers
+on a small tree. Not tried: a public network, a real authorization server, and the browser step of `--login` with a
+person.
 
 ## Performance
 
@@ -115,3 +119,65 @@ Over HTTP:
 | --- | --- | --- |
 | Library | 47 KB archive, 3,500 lines of XSH | 33 MiB, 18 packages |
 | Runtime | XSH, one 23 to 33 MB file | Node.js, 147 MB on macOS |
+
+### Linux x86-64 on the production host, 2026-12-21
+
+`dev/oracle/bench.mjs --subjects` ran xmcp on the previous XSH pin, xmcp on the new pin, and the official v2 server
+in 15 alternating rounds of 2,000 calls one at a time and 2,000 calls 32 at a time per transport, inside the
+bench admission class. The first server of each round rotates. The host was shared with other work (load average
+5 to 10 on 32 cores), so compare per-pair ratios; the figures are medians. The tables hold the ratio's median and, in
+brackets, its range over the 15 pairs. Every reply was verified by the driver, which uses neither SDK's client.
+
+Over stdio:
+
+| | Before: XSH 8a71ca7d | After: XSH 763c36a8 | After over before, per pair | Official SDK |
+| --- | --- | --- | --- | --- |
+| Ready, ms | 7.93 | 7.68 | 0.97 (0.76–1.23) | 141 |
+| Idle memory, MiB | 19.4 | 19.9 | 1.02 (1.02–1.02) | 112 |
+| Peak memory, MiB | 35.9 | 34.3 | 0.96 (0.90–1.01) | 189 |
+| Calls one at a time, per s | 2,038 | 2,696 | 1.29 (1.14–1.46) | 11,300 |
+| Same, p50 ms | 0.46 | 0.34 | 0.76 (0.67–0.84) | 0.07 |
+| Same, p99 ms | 0.80 | 0.71 | 0.89 (0.71–1.22) | 0.28 |
+| Calls 32 at a time, per s | 8,958 | 10,210 | 1.13 (1.06–1.23) | 17,160 |
+| Same, p99 ms | 4.34 | 3.84 | 0.90 (0.56–1.04) | 4.32 |
+| CPU per call, µs | 738 | 628 | 0.84 (0.79–0.89) | 128 |
+| Context switches per call | 2.56 | 5.90 | 2.32 (2.23–2.42) | 0.98 |
+
+Over HTTP:
+
+| | Before: XSH 8a71ca7d | After: XSH 763c36a8 | After over before, per pair | Official SDK |
+| --- | --- | --- | --- | --- |
+| Ready, ms | 7.37 | 7.68 | 1.02 (0.68–1.26) | 145 |
+| Idle memory, MiB | 21.6 | 22.1 | 1.03 (1.02–1.03) | 115 |
+| Peak memory, MiB | 23.4 | 23.9 | 1.02 (1.02–1.03) | 215 |
+| Calls one at a time, per s | 2,375 | 2,595 | 1.00 (0.71–1.09) | 2,419 |
+| Same, p50 ms | 0.40 | 0.36 | 1.00 (0.88–1.35) | 0.33 |
+| Same, p99 ms | 0.64 | 0.66 | 1.01 (0.77–1.64) | 1.95 |
+| Calls 32 at a time, per s | 9,435 | 9,231 | 0.97 (0.89–1.46) | 3,607 |
+| Same, p99 ms | 5.82 | 6.13 | 1.08 (0.63–1.28) | 30.3 |
+| CPU per call, µs | 565 | 563 | 1.01 (0.95–1.50) | 505 |
+| Context switches per call | 2.49 | 2.23 | 0.90 (0.72–0.93) | 1.85 |
+
+User-space instructions per call, from `perf stat -e instructions:u` over 2,000 calls minus a run with none, seven
+runs each, which are deterministic to under 1%:
+
+| | One at a time | 32 at a time |
+| --- | --- | --- |
+| xmcp, XSH 8a71ca7d | 2,742 k | 2,520 k |
+| xmcp, XSH 763c36a8 | 2,570 k | 2,406 k |
+| xmcp at 16e8ce6, XSH 763c36a8 | 2,615 k | 2,452 k |
+| Official SDK | 1,081 k | 1,058 k |
+
+- **The new XSH helps stdio most.** One call costs 16% less CPU time and 6% fewer instructions, and one-at-a-time
+  throughput rises 29%. The threads created per call fall from 3 to 1 and the system calls per call from 62 to 31,
+  five of which are the removed file lock.
+- **It also more than doubles context switches per call**, from 2.6 to 5.9.
+- **`unix.write_all_fd` is worth 1.7% of the instructions** and two file operations per reply, with no change in
+  latency beyond the spread.
+- **HTTP is unchanged.** Its workers accept connections and do not pass through a work list per request.
+- **Startup and memory are unchanged.** Ready takes 7 to 8 ms with the prepared cache and about 110 ms (90 to 170) without
+  it, on both pins. After 20,000 calls the resident size had stopped growing: 33 MiB over stdio and 24 MiB over
+  HTTP for xmcp, 154 and 170 MiB for the official server.
+- **The official SDK still wins on stdio**, by 4.2 times in calls one at a time and 4.9 times in CPU per call,
+  while xmcp idles in 5.6 times less memory. Over HTTP xmcp matches it one at a time and has 2.6 times its
+  throughput 32 at a time.
