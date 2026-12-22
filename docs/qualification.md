@@ -42,23 +42,24 @@ printed, and all of them belong to extensions the [ledger](parity.md#extensions)
 
 ## Last run
 
-2026-12-21, with XSH release-915295bfe7c75b60eeab35b65f396ce2c59b8791, the pair [sources.lock.json](../sources.lock.json)
-pins. Its six tool assets matched their sidecar digests and GitHub's asset digests before the pin moved, and the two
-Linux x86-64 files matched the recorded sizes and were checked again by `dev/acquire`. The previous record used release-6c3cd5e9.
-The release carries [XSH #970](https://github.com/laputa-systems/xsh/pull/970), which shares the environment between
-`par-map` items, so each stdio call starts its stage with less work. It also carries CI and tooling changes and
-`Float` `acos`, `asin` and `atan`, none of which xmcp uses. No xmcp code changed.
+2026-12-22, with XSH release-fefd597571d17aa6b399dda961c5e9b18d4ad4ab, the pair [sources.lock.json](../sources.lock.json)
+pins. Its six tool assets matched their sidecar digests and GitHub's asset digests before the pin moved, and the lock takes
+its sizes from the downloaded files. The previous record used release-915295bf. The release carries
+[XSH #982](https://github.com/laputa-systems/xsh/pull/982), which prepares call targets, arguments, defaults and type
+contracts once per call site and builds records in place, and a fix that lets `xsht profile` see a queue-fed `par-map`.
+No xmcp code changed.
 
 | Host | Native tests | Official SDKs and conformance | Where it ran |
 | --- | --- | --- | --- |
 | Linux x86-64, musl build | 65 pass | pass | this host, and hosted CI |
-| Linux arm64, musl build | pass, hosted CI only | pass, hosted CI only | hosted CI on xmcp #13 |
-| macOS arm64 | pass, hosted CI only | pass, hosted CI only | hosted CI on xmcp #13 |
+| Linux arm64, musl build | pass, hosted CI only | pass, hosted CI only | hosted CI on the pull request that moved the pin |
+| macOS arm64 | pass, hosted CI only | pass, hosted CI only | hosted CI on the pull request that moved the pin |
 
 Nothing was built or run on a Mac or on arm64 hardware for this record. Linux x86-64 ran `xsht fmt --check`, `check` and
 `lint` (no findings), `xsht test` (65 pass), all of `dev/qualify.xsh`, and both JSON Schema suites at revision
 `b529d5fb`, with Node.js 26.14.0. Hosted CI ran the same native tests and `dev/qualify.xsh` on all three hosts, and
-every job passed. The offline archive check below was not repeated on this pin.
+every job passed. The archive built by `dev/package.xsh` was unpacked in an Alpine 3.20 x86-64 container with no network,
+Node.js, Python or curl. There the pinned `xsh` served and called a tool over stdio and over HTTP on loopback.
 
 | Suite | Checks passed | Checks failed |
 | --- | --- | --- |
@@ -71,7 +72,7 @@ every job passed. The offline archive check below was not repeated on this pin.
 
 Every count equals the previous run's.
 
-The previous record, on release-763c36a8, also installed the release archive offline. In an Alpine 3.22 container on arm64 with no network, Node.js, Python or
+An earlier record, on release-763c36a8, also installed the release archive offline. In an Alpine 3.22 container on arm64 with no network, Node.js, Python or
 curl, the archive built by `dev/package.xsh` and the pinned `xsh` served and called tools over stdio and HTTP.
 On x86-64 the same archive was built and a tool called over stdio in a network namespace with no interface.
 
@@ -123,6 +124,30 @@ Over HTTP:
 | --- | --- | --- |
 | Library | 47 KB archive, 3,500 lines of XSH | 33 MiB, 18 packages |
 | Runtime | XSH, one 23 to 33 MB file | Node.js, 147 MB on macOS |
+
+### Linux x86-64, XSH fefd5975, 2026-12-22
+
+The same xmcp tree (5c5d957) ran on XSH 915295bf and on fefd5975, which carries [XSH #982](https://github.com/laputa-systems/xsh/pull/982).
+The host is a 4-core cloud VM without hardware counters, so instructions come from Valgrind's callgrind around the server
+alone, 256 serial calls minus a run of none: 1,407,549 per call on 915295bf and 1,204,815 on fefd5975, 14.4% fewer.
+Callgrind's counts are not comparable with the `perf` counts below.
+
+`dev/oracle/bench.mjs --rounds 9 --calls 1500 --soak 3000 --subjects` alternated both releases with the official v2 SDK, with
+nothing else running and the prepared-program cache off. Medians:
+
+| | stdio 915295bf | stdio fefd5975 | stdio official | HTTP 915295bf | HTTP fefd5975 | HTTP official |
+| --- | --- | --- | --- | --- | --- | --- |
+| CPU per call, µs | 813 | 700 | 280 | 747 | 667 | 1,223 |
+| Calls one at a time, per s | 765 | 806 | 2,535 | 892 | 929 | 650 |
+| Same, p99 ms | 2.0 | 1.9 | 1.2 | 1.8 | 1.8 | 5.9 |
+| Calls 32 at a time, per s | 6,093 | 7,396 | 8,143 | 3,718 | 3,942 | 1,273 |
+| Same, p99 ms | 8.4 | 6.9 | 10.3 | 22 | 18 | 155 |
+| Peak memory, MiB | 57 | 58 | 208 | 62 | 61 | 289 |
+
+The median per-pair ratios, new over old, were 0.87 for CPU per call over stdio (range 0.83 to 0.97), 1.07 for calls one at
+a time (1.00 to 1.16) and 1.17 for calls 32 at a time (1.03 to 1.44). Over HTTP they were 0.85 (0.84 to 0.93), 1.05 (0.92 to
+1.21) and 1.09 (0.99 to 1.23), so the HTTP throughput change is not claimed. Over stdio xmcp still spends 2.5 times the
+official SDK's CPU per call and serves about a third as many calls one at a time.
 
 ### Linux x86-64, XSH 915295bf, 2026-12-21
 
