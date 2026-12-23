@@ -128,6 +128,12 @@ Over HTTP:
 | Library | 47 KB archive, 3,500 lines of XSH | 33 MiB, 18 packages |
 | Runtime | XSH, one 23 to 33 MB file | Node.js, 147 MB on macOS |
 
+### Linux x86-64, XSH 6a1d52c9, 2026-12-23
+
+The same xmcp tree (fc258e13) ran on XSH 547ec45a and on 6a1d52c9, measured as below: 1,194,057 instructions per stdio call on
+547ec45a and 1,181,711 on 6a1d52c9, 1.0% fewer. Starting and stopping the server with the prepared-program cache off went from
+747 to 766 million instructions, 2.5% more. CPU time, throughput and memory were not measured again.
+
 ### Linux x86-64, XSH 547ec45a, 2026-12-23
 
 The same xmcp tree (6be309a) ran on XSH fefd5975 and on 547ec45a. Callgrind around the server alone, 256 serial stdio calls
