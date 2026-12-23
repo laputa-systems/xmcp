@@ -42,12 +42,12 @@ printed, and all of them belong to extensions the [ledger](parity.md#extensions)
 
 ## Last run
 
-2026-12-22, with XSH release-fefd597571d17aa6b399dda961c5e9b18d4ad4ab, the pair [sources.lock.json](../sources.lock.json)
+2026-12-23, with XSH release-547ec45af98d0bb3c66563b7d1bc0f740ea268ff, the pair [sources.lock.json](../sources.lock.json)
 pins. Its six tool assets matched their sidecar digests and GitHub's asset digests before the pin moved, and the lock takes
-its sizes from the downloaded files. The previous record used release-915295bf. The release carries
-[XSH #982](https://github.com/laputa-systems/xsh/pull/982), which prepares call targets, arguments, defaults and type
-contracts once per call site and builds records in place, and a fix that lets `xsht profile` see a queue-fed `par-map`.
-No xmcp code changed.
+its sizes from the downloaded files. The previous record used release-fefd5975. The release carries
+[XSH #1125](https://github.com/laputa-systems/xsh/pull/1125), which changes a collection in place where it was copied, and
+[XSH #1197](https://github.com/laputa-systems/xsh/pull/1197), which runs small functions without the scheduler. No xmcp code
+changed.
 
 | Host | Native tests | Official SDKs and conformance | Where it ran |
 | --- | --- | --- | --- |
@@ -58,8 +58,7 @@ No xmcp code changed.
 Nothing was built or run on a Mac or on arm64 hardware for this record. Linux x86-64 ran `xsht fmt --check`, `check` and
 `lint` (no findings), `xsht test` (65 pass), all of `dev/qualify.xsh`, and both JSON Schema suites at revision
 `b529d5fb`, with Node.js 26.14.0. Hosted CI ran the same native tests and `dev/qualify.xsh` on all three hosts, and
-every job passed. The archive built by `dev/package.xsh` was unpacked in an Alpine 3.20 x86-64 container with no network,
-Node.js, Python or curl. There the pinned `xsh` served and called a tool over stdio and over HTTP on loopback.
+every job passed. On Linux x86-64 the whole run had no network beyond loopback.
 
 | Suite | Checks passed | Checks failed |
 | --- | --- | --- |
@@ -71,6 +70,10 @@ Node.js, Python or curl. There the pinned `xsh` served and called a tool over st
 | JSON Schema draft-07 | 781 | 0, and 37 schemas refused |
 
 Every count equals the previous run's.
+
+The previous record, on release-fefd5975, also unpacked the archive built by `dev/package.xsh` in an Alpine 3.20 x86-64
+container with no network, Node.js, Python or curl. There the pinned `xsh` served and called a tool over stdio and over
+HTTP on loopback. This run did not repeat that.
 
 An earlier record, on release-763c36a8, also installed the release archive offline. In an Alpine 3.22 container on arm64 with no network, Node.js, Python or
 curl, the archive built by `dev/package.xsh` and the pinned `xsh` served and called tools over stdio and HTTP.
@@ -124,6 +127,13 @@ Over HTTP:
 | --- | --- | --- |
 | Library | 47 KB archive, 3,500 lines of XSH | 33 MiB, 18 packages |
 | Runtime | XSH, one 23 to 33 MB file | Node.js, 147 MB on macOS |
+
+### Linux x86-64, XSH 547ec45a, 2026-12-23
+
+The same xmcp tree (6be309a) ran on XSH fefd5975 and on 547ec45a. Callgrind around the server alone, 256 serial stdio calls
+minus a run of none, on a 4-core cloud VM: 1,206,148 instructions per call on fefd5975 and 1,193,837 on 547ec45a, 1.0% fewer.
+What [XSH #1125](https://github.com/laputa-systems/xsh/pull/1125) and [#1197](https://github.com/laputa-systems/xsh/pull/1197)
+speed up is not on this path. CPU time, throughput and memory were not measured again.
 
 ### Linux x86-64, XSH fefd5975, 2026-12-22
 
