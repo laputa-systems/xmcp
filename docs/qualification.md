@@ -42,23 +42,18 @@ printed, and all of them belong to extensions the [ledger](parity.md#extensions)
 
 ## Last run
 
-2026-12-23, with XSH release-547ec45af98d0bb3c66563b7d1bc0f740ea268ff, the pair [sources.lock.json](../sources.lock.json)
-pins. Its six tool assets matched their sidecar digests and GitHub's asset digests before the pin moved, and the lock takes
-its sizes from the downloaded files. The previous record used release-fefd5975. The release carries
-[XSH #1125](https://github.com/laputa-systems/xsh/pull/1125), which changes a collection in place where it was copied, and
-[XSH #1197](https://github.com/laputa-systems/xsh/pull/1197), which runs small functions without the scheduler. No xmcp code
-changed.
+2026-12-24, with XSH release-be6de06694f173768f54a60d178e327a070ff3aa, the pair [sources.lock.json](../sources.lock.json)
+pins. The lock takes its digests and sizes from GitHub's record of the release assets, and `dev/acquire` checked the x86-64
+pair against them. The previous record used release-6a1d52c9. No xmcp code changed.
 
 | Host | Native tests | Official SDKs and conformance | Where it ran |
 | --- | --- | --- | --- |
-| Linux x86-64, musl build | 65 pass | pass | this host, and hosted CI |
+| Linux x86-64, musl build | 65 pass | pass | Threadripper, and hosted CI |
 | Linux arm64, musl build | pass, hosted CI only | pass, hosted CI only | hosted CI on the pull request that moved the pin |
 | macOS arm64 | pass, hosted CI only | pass, hosted CI only | hosted CI on the pull request that moved the pin |
 
-Nothing was built or run on a Mac or on arm64 hardware for this record. Linux x86-64 ran `xsht fmt --check`, `check` and
-`lint` (no findings), `xsht test` (65 pass), all of `dev/qualify.xsh`, and both JSON Schema suites at revision
-`b529d5fb`, with Node.js 26.14.0. Hosted CI ran the same native tests and `dev/qualify.xsh` on all three hosts, and
-every job passed. On Linux x86-64 the whole run had no network beyond loopback.
+Linux x86-64 ran `xsht check` and `lint` (no findings), `xsht test` (65 pass) and all of `dev/qualify.xsh`, with Node.js
+26.14.0. The two JSON Schema rows below are from 2026-12-23 on release-547ec45a, and were not repeated.
 
 | Suite | Checks passed | Checks failed |
 | --- | --- | --- |
@@ -69,7 +64,7 @@ every job passed. On Linux x86-64 the whole run had no network beyond loopback.
 | JSON Schema 2020-12 | 1053 | 0, and 71 schemas refused |
 | JSON Schema draft-07 | 781 | 0, and 37 schemas refused |
 
-Every count equals the previous run's.
+Every count from this run equals the previous run's.
 
 The previous record, on release-fefd5975, also unpacked the archive built by `dev/package.xsh` in an Alpine 3.20 x86-64
 container with no network, Node.js, Python or curl. There the pinned `xsh` served and called a tool over stdio and over
