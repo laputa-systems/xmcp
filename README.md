@@ -128,7 +128,6 @@ xsh xmcp.xsh read pins://xmcp -- xsh examples/pins.xsh ..
 ```sh
 export PATH="$(dev/acquire):$PATH" XSH_PREPARED_CACHE=off
 xsh dev/check-runtime.xsh
-xsht fmt --check .
 xsht check .
 xsht lint .
 xsht test

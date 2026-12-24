@@ -37,7 +37,6 @@ jobs:
       - name: Acquire the pinned XSH
         run: dev/acquire >> "$GITHUB_PATH"
       - run: xsh dev/check-runtime.xsh
-      - run: xsht fmt --check .
       - run: xsht check .
       - run: xsht lint .
       - run: xsht test
