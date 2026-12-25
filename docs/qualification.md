@@ -42,9 +42,9 @@ printed, and all of them belong to extensions the [ledger](parity.md#extensions)
 
 ## Last run
 
-2026-12-24, with XSH release-be6de06694f173768f54a60d178e327a070ff3aa, the pair [sources.lock.json](../sources.lock.json)
+2026-12-25, with XSH release-93f6b993363e156332401516cb284a055220232c, the pair [sources.lock.json](../sources.lock.json)
 pins. The lock takes its digests and sizes from GitHub's record of the release assets, and `dev/acquire` checked the x86-64
-pair against them. The previous record used release-6a1d52c9. No xmcp code changed.
+pair against them. The previous record used release-be6de066. No xmcp code changed.
 
 | Host | Native tests | Official SDKs and conformance | Where it ran |
 | --- | --- | --- | --- |

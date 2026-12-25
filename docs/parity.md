@@ -10,7 +10,7 @@ Evidence names:
 - **SDK v2**, **SDK v1**: the official TypeScript client or server on the other end of a real connection
 - **tests**: `xsht test` in this repository
 
-Every row below was checked again on 2026-12-24 against XSH release-be6de066: the native tests, both official SDKs
+Every row below was checked again on 2026-12-25 against XSH release-93f6b993: the native tests, both official SDKs
 in both directions, and the required conformance scenarios of both revisions pass on Linux x86-64, with the same
 counts as before. Linux arm64 and macOS arm64 passed in hosted CI only.
 
