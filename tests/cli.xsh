@@ -70,3 +70,28 @@ test test_pins_reads_only_its_tree { |ctx|
   assert read.status.exited_with(0) and digest in read.stdout
   assert xmcp(ctx.xsh_bin, "read", "pins://two", "--", @server)?.status.exited_with(1)
 }
+
+test test_invalid_json_is_usage_error_before_starting_server { |ctx|
+  let started = ctx.temp_root / "started"
+  let server = [f"{ctx.xsh_bin}", "fixtures/cli-arguments.xsh", f"{started}"]
+  for command in ["call", "prompt"] {
+    for invalid in ["{", "[]", "null", "42"] {
+      let refused = xmcp(ctx.xsh_bin, command, "unused", invalid, "--", @server)?
+      assert refused.status.exited_with(2), refused.stderr
+      assert refused.stdout == "" and "arguments must be a JSON object" in refused.stderr
+      assert ! started.exists()?
+    }
+  }
+  for invalid in ["{\"project\":123}", "{\"project\":null}", "{\"project\":[]}"] {
+    let refused = xmcp(ctx.xsh_bin, "prompt", "review", invalid, "--", @server)?
+    assert refused.status.exited_with(2), refused.stderr
+    assert refused.stdout == "" and "expected Str" in refused.stderr
+    assert ! started.exists()?
+  }
+  let greeted = xmcp(ctx.xsh_bin, "call", "greet", "{\"name\":\"Ada\"}", "--", @server)?
+  assert greeted.status.exited_with(0) and "Hello, Ada!" in greeted.stdout, greeted.stderr
+  assert started.read_text()? == "started"
+
+  let prompted = xmcp(ctx.xsh_bin, "prompt", "review", "{\"project\":\"demo\"}", "--", @server)?
+  assert prompted.status.exited_with(0) and "demo" in prompted.stdout, prompted.stderr
+}
