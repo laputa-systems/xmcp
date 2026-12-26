@@ -193,11 +193,14 @@ cli main call(
   timeout = 60s,
   ...server: List[Str],
 ) {
+  let input = object(arguments)
+  if let Err(problem) = input { misuse(problem.message) }
   finish(
     try {
+      let payload = input?
       let connection = open(server, token_env, login, revision, timeout)?
       let _ = client.tools(connection)?
-      let result = client.call(connection, name, object(arguments)?, notice: notify)?
+      let result = client.call(connection, name, payload, notice: notify)?
       show(result)
       client.close(connection)
       exit 1 when protocol.field(result, "isError") == true
@@ -248,10 +251,13 @@ cli main prompt(
   timeout = 60s,
   ...server: List[Str],
 ) {
+  let input: Result[Map[Str]] = try { object(arguments)?.require(Map[Str])? }
+  if let Err(problem) = input { misuse(problem.message) }
   finish(
     try {
+      let payload = input?
       let connection = open(server, token_env, login, revision, timeout)?
-      show(client.prompt(connection, name, arguments: object(arguments)?.require()?)?)
+      show(client.prompt(connection, name, arguments: payload)?)
       client.close(connection)
     },
   )
