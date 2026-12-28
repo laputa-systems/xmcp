@@ -121,3 +121,15 @@ test test_the_time_an_answer_takes_is_not_the_servers { |ctx|
     client.close(connection)
   }
 }
+
+test test_stdio_server_announcing_older_revision { |ctx|
+  let command = support.command(ctx.xsh_bin, "older", [])?
+  let connection = client.start(command, describe(null))?
+  assert connection.revision == "2025-06-18"
+  let tools = client.tools(connection)?
+  assert tools.len() == 1
+  assert tools[0].get("name")? == "echo"
+  let reply = client.call(connection, "echo", {text: "hi"})?
+  assert first_text(reply)? == "ECHO:hi"
+  client.close(connection)
+}

@@ -583,9 +583,11 @@ proc open_session(connection: Connection) -> Result[Connection] {
   return Err(fault(reply)) when "error" in reply
   let result = protocol.object(reply, "result")
   let chosen = protocol.field(result, "protocolVersion").require(Str) ?? "unknown"
-  if chosen != legacy.version { return Err(Fault.Malformed(f"the server speaks only revision {chosen}")) }
-  tell(old, {jsonrpc: "2.0", method: "notifications/initialized"})
-  let opened = {...old, server: result}
+  if chosen != legacy.version and chosen not in legacy.older {
+    return Err(Fault.Malformed(f"the server speaks only revision {chosen}"))
+  }
+  let opened = {...old, revision: chosen, server: result}
+  tell(opened, {jsonrpc: "2.0", method: "notifications/initialized"})
   let level = settings.log_level
   if level != null and "logging" in protocol.object(result, "capabilities") {
     let _ = request(opened, "logging/setLevel", {level})?
@@ -596,9 +598,9 @@ proc open_session(connection: Connection) -> Result[Connection] {
 
 proc negotiate(connection: Connection) -> Result[Connection] {
   let pinned = connection.options.revision
-  return open_session(connection) when pinned == legacy.version
-  if pinned != null and pinned != protocol.version {
-    return Err(Fault.Malformed(f"revision {pinned} is not supported"))
+  if let chosen = pinned {
+    return open_session(connection) when chosen == legacy.version or chosen in legacy.older
+    return Err(Fault.Malformed(f"revision {chosen} is not supported")) when chosen != protocol.version
   }
 
   let empty: Map[Any] = {}

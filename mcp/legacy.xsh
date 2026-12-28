@@ -1,5 +1,8 @@
 ##! Serve 2025-11-25 clients with handlers written for the current revision.
 ##!
+##! The client side of the same adapter (`client.xsh` `open_session`) also accepts servers that
+##! announce an older revision in `older` (2025-06-18).
+##!
 ##! The older protocol keeps a session and lets a server call its client while a
 ##! request is running. A session lives in one private directory, and a handler
 ##! that asks for input has its questions sent as such calls. Nothing here is
@@ -17,6 +20,11 @@ use time
 
 ## The one older revision this adapter speaks.
 export const version = "2025-11-25"
+
+## Older revisions a server may still announce; the client's legacy path accepts them
+## because initialize, tools/list and tools/call frame the same way. The usr agent-mail
+## server announces 2025-06-18.
+export const older = ["2025-06-18"]
 
 const not_found = -32002
 const max_rounds = 8
