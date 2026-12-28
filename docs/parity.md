@@ -65,8 +65,13 @@ that caches finds it in the results.
 | `resources/subscribe`, `logging/setLevel`, `ping` | yes | via `client.listen` and options | conformance, SDK v1 |
 | `-32002` for a missing resource, no 2026 fields in results | yes | yes | SDK v1 |
 
-Not covered: revisions before 2025-11-25, the older HTTP+SSE transport, JSON-RPC batches. No consumer needs
-them.
+Not covered: revisions before 2025-11-25 other than the client acceptance below, the older HTTP+SSE transport,
+JSON-RPC batches.
+
+A server that answers `initialize` with `2025-06-18` (as usr's agent-mail server does) is accepted by the
+client's legacy path (`mcp/legacy.xsh` `older`), because initialize, notifications, `tools/list` and
+`tools/call` frame the same in both revisions; the connection reports the announced revision. Evidence: tests
+(`test_stdio_server_announcing_older_revision`).
 
 ## JSON Schema
 

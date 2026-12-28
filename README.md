@@ -5,7 +5,9 @@ library covers both sides over stdio and Streamable HTTP, and `xmcp.xsh` uses an
 terminal. Nothing but the XSH runtime is needed to run it: no Node.js, Python or packages.
 
 It speaks protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) and, to
-older peers, [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25).
+older peers, [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25). As a client it also
+accepts a server that announces
+[2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18).
 [What is covered](docs/parity.md) and [how that was checked](docs/qualification.md) are written down
 separately.
 
