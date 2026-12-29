@@ -1,5 +1,12 @@
 # Qualification
 
+The Darwin CLI shadow on Linux ARM64 runs the four native commands against
+the same Git revision with the locked Mach-O tools. `dev/acquire DIRECTORY
+--darwin-arm64` stages that pair in a separate target directory. The shadow
+logs the runtime receipt and all four results. Compare them with the native
+`xcode-27` job. The native job and the separate SDK conformance matrix
+remain required for qualification.
+
 How xmcp is checked against things it did not write, what it was checked against, and what the last run said.
 The [parity ledger](parity.md) maps each feature to these checks.
 

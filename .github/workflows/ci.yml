@@ -41,6 +41,30 @@ jobs:
       - run: xsht lint .
       - run: xsht test
 
+  darwin-cli:
+    name: Darwin CLI shadow
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: laputa-systems/action-macos-27-emulated@main
+        id: darwin
+        with:
+          profile: cli
+          allow-privileged: 'false'
+      - name: Acquire the pinned host XSH
+        run: dev/acquire >> "$GITHUB_PATH"
+      - name: Run the native suite with the pinned Darwin pair
+        env:
+          LAUNCHER: ${{ steps.darwin.outputs.launcher }}
+          MACOS27_RUNTIME_ROOT: ${{ steps.darwin.outputs.runtime_root }}
+          MACOS27_ACTION_SHA: d73e21fdf84f0ffade3d1b1190d63e20905559d6
+        run: xsh dev/darwin.xsh
+
   conformance:
     name: conformance (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

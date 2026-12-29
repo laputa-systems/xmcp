@@ -5,6 +5,7 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/ci.yml':
         - 'actions/checkout@v7.0.1'
+        - 'laputa-systems/action-macos-27-emulated@main'
         - 'pnpm/setup@v3.2.0'
     '.github/workflows/release.yml':
         - 'actions/checkout@v7.0.1'
@@ -27,6 +28,11 @@ dependencies:
         commit: 'sha1-cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         owner_id: 44036562
         repo_id: 192625955
+    'laputa-systems/action-macos-27-emulated@main':
+        ref: 'main'
+        commit: 'sha1-d73e21fdf84f0ffade3d1b1190d63e20905559d6'
+        owner_id: 283495689
+        repo_id: 1512827754
     'laputa-systems/buildlib@v0.17.0':
         ref: 'v0.17.0'
         commit: 'sha1-e8fc4e6f1d9f1e1f34ced0924faf5b3fbd363660'
