@@ -30,7 +30,7 @@ dependencies:
         repo_id: 192625955
     'laputa-systems/action-macos-27-emulated@main':
         ref: 'main'
-        commit: 'sha1-d73e21fdf84f0ffade3d1b1190d63e20905559d6'
+        commit: 'sha1-70dc6577927fd85a6d2b91bafe1d5075a246736a'
         owner_id: 283495689
         repo_id: 1512827754
     'laputa-systems/buildlib@v0.17.0':

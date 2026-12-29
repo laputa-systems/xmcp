@@ -10,7 +10,7 @@ assert revision == e"GITHUB_SHA"?
 let report = run.text $launcher receipt
 let receipt = json.decode(report)?.require(Receipt)?
 assert receipt.action_sha == e"MACOS27_ACTION_SHA"?
-assert receipt.runtime_digest == "sha256:9a712cc983e1d5a6fb8137a7db63574d899bbe538b36d3162a87d9aee6673084"
+assert receipt.runtime_digest == "sha256:fb9c2b1bc53067e14480833fb4a21e97ca48d4f565d0b9f786fb1cf35faff107"
 assert receipt.runtime_usable and receipt.fallback_count == 0 and receipt.eval_marker == "source_pinned"
 print (json.encode({revision, receipt})?)
 const commands = [

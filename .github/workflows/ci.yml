@@ -62,7 +62,7 @@ jobs:
         env:
           LAUNCHER: ${{ steps.darwin.outputs.launcher }}
           MACOS27_RUNTIME_ROOT: ${{ steps.darwin.outputs.runtime_root }}
-          MACOS27_ACTION_SHA: d73e21fdf84f0ffade3d1b1190d63e20905559d6
+          MACOS27_ACTION_SHA: 70dc6577927fd85a6d2b91bafe1d5075a246736a
         run: xsh dev/darwin.xsh
 
   conformance:
