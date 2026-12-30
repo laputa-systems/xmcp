@@ -29,8 +29,10 @@ it was sent, exposes a tool nobody registered, or migrates a consumer by itself.
 **Adopt it in a real server.** The first candidate is the mail server in `joshuarli/usr`, below. That change
 needs its owner's approval.
 
-Every green commit on main publishes an archive as the pre-release `release-<commit>`. To use one, unpack it
-next to the XSH release its `sources.lock.json` pins. Nothing else is needed.
+Fleet policy checks every push to main. Changes confined to `work/` skip product CI and
+publish no archive. A mixed change runs the full native and conformance suites. Publication
+requires a successful `ci` push on the exact main commit, including on manual dispatch.
+Unpack the `release-<commit>` archive next to the XSH release its `sources.lock.json` pins.
 
 ## Where the fleet uses MCP
 
