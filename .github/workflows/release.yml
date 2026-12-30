@@ -23,7 +23,7 @@ defaults:
   run:
     shell: bash -euo pipefail {0}
 
-# A commit that passed ci on main becomes the immutable pre-release release-<sha>.
+# A work-only push has no ci run. Manual dispatch also requires ci on the exact SHA.
 jobs:
   package:
     name: Package

@@ -5,6 +5,8 @@ on:
     paths-ignore: [work/**, .github/workflows/fleet-policy.yml]
   push:
     branches: [main]
+    # Only a product CI push can qualify the exact commit for release.
+    paths-ignore: [work/**]
 
 permissions: {}
 
