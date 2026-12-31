@@ -1,0 +1,1 @@
+{"kind":"ticket","version":2,"ref":{"repo":"laputa-systems/xmcp","id":"XMCP-1"},"title":"Adopt XMCP in the usr mail MCP server","state":"open","scope":["docs/roadmap.md"],"decision_ids":["XMCP-1/mail-adoption"]}

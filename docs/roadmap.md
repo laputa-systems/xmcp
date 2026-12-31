@@ -27,7 +27,7 @@ it was sent, exposes a tool nobody registered, or migrates a consumer by itself.
 ## Open work
 
 **Adopt it in a real server.** The first candidate is the mail server in `joshuarli/usr`, below. That change
-needs its owner's approval.
+needs its owner's approval: [XMCP-1](../work/tickets/XMCP-1.json), decision:XMCP-1/mail-adoption.
 
 Fleet policy checks every push to main. Changes confined to `work/` skip product CI and
 publish no archive. A mixed change runs the full native and conformance suites. Publication
