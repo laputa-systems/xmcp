@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xmcp",
+    "id": "XMCP-1"
+  },
+  "title": "Stopping the HTTP server prints a cleanup error for each worker",
+  "priority": "P3",
+  "state": "open",
+  "problem": "On SIGTERM, a server started with `http.serve` prints about 15 lines such as \"cleanup error [canceled] at mcp/http.xsh:526\", one for each waiting worker. Seen with release 3046ba09 in Discover's native services. An operator cannot tell an ordinary stop from a fault.",
+  "recommendation": "Make the cleanup in `work` finish quietly when the worker is canceled while it waits in accept.",
+  "done_when": [
+    "A test stops an idle server with SIGTERM and finds stderr empty."
+  ],
+  "scope": [
+    "mcp/http.xsh"
+  ]
+}
