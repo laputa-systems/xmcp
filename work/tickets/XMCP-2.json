@@ -1,0 +1,24 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/xmcp",
+    "id": "XMCP-2"
+  },
+  "title": "Run the Blood MCP protocol cases against xmcp and fix what differs",
+  "priority": "P2",
+  "state": "open",
+  "problem": "xmcp passes the official suites, which test few hostile or boundary inputs. The Blood MCP packages cover the same two revisions, 2026-07-28 and 2025-11-25, with cases the official suites lack: framing limits and resynchronisation, duplicate keys and lone surrogates, duplicate in-flight IDs, cancellation history, repeated and oversized cursors, server-sent event limits, Host and Origin checks, and OAuth callback and metadata edge cases.",
+  "recommendation": "Transfer the protocol contracts from pkg/mcp of anomalyco/blood at c28f09053cb2fdabfd3bd6ee6aa8222ad3614309 (v0.0.30), MIT. Sources: frame_tests.blood, session_tests.blood, stdio/runner_tests.blood, client/client_tests.blood, http/http_tests.blood, oauth/oauth_tests.blood and testing/input_tests.blood. List each case as already covered, added, or not applicable; write the missing ones as XSH tests; then fix xmcp where it fails. The specification decides when the two disagree. Leave out tasks, events, skills and the process runner, which xmcp defers or does without (docs/parity.md).",
+  "done_when": [
+    "A table in the change lists every case of the seven files with its outcome.",
+    "Each missing case that applies is an XSH test, and xmcp passes it.",
+    "A difference decided by the specification is recorded with the section that decides it.",
+    "dev/qualify.xsh still passes both official conformance suites; the MIT notice and revision are recorded."
+  ],
+  "scope": [
+    "mcp",
+    "tests",
+    "docs/parity.md"
+  ]
+}
