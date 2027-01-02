@@ -92,7 +92,12 @@ is loopback unless you change it. Put a TLS proxy in front of anything that leav
 `http.protect(resource, issuers, verify, scopes:)` makes the server an OAuth resource server. It publishes
 the metadata clients look for and answers 401 and 403 with the challenges they act on. Your `verify` decides
 whether a token is good and must check that it was issued for this resource. The `subject` it returns is who
-the caller is: sessions and multi-round calls belong to it.
+the caller is: sessions and multi-round calls belong to it. A tool made with `scope: "write"` is listed and can be
+called only when the `scopes` it returns hold `write`.
+
+`front:` lets an application answer its own paths on the same listener, such as a health check or a page. It is a
+`proc(request: http.Request) -> Result[http.Response?, Error]`, and null leaves the request to the MCP endpoint. It
+runs before the gate and must judge its own callers.
 
 ## Call a server
 

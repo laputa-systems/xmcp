@@ -52,6 +52,7 @@ that caches finds it in the results.
 | Refresh, scope choice, step-up with a retry limit | n/a | yes | conformance, tests |
 | Credentials kept per issuer; HTTPS or loopback only | n/a | yes | conformance, tests |
 | Token verification | the application's `verify` | n/a | tests |
+| Tools listed and callable only with a scope | `mcp.tool(…, scope:)` | n/a | tests |
 
 ## Protocol 2025-11-25
 
@@ -93,7 +94,7 @@ refuse the same work; `tests/schema.xsh` compares them.
 | --- | --- |
 | Schemas from Zod or another library | `json.schema(T)` from an XSH type, or any JSON Schema |
 | `registerTool` and friends on a live server | Servers are values. `watch` announces changes the application makes |
-| Express, Hono and Fastify adapters | None. `http.serve` takes a listener; a proxy does the rest |
+| Express, Hono and Fastify adapters | None. `http.serve` takes a listener, and its `front:` answers other paths |
 | In-memory transport | Call `dispatch.answer` with `link.Detached` |
 | OAuth authorization server helpers | None. Use a real authorization server |
 | Custom request methods on a server | None |

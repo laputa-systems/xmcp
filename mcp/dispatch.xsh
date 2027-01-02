@@ -279,8 +279,23 @@ pure broken_output(registry: Registry, name: Str, body: Map[Any]) -> Result[List
   schema.violations(registry.outputs.get(name)?, protocol.field(body, "structuredContent"))
 }
 
+pure offered_to(tool: mcp.Tool, principal: Map[Any]?) -> Bool {
+  let scope = tool.scope
+  return true when scope == null
+  let none: Map[Any] = {}
+  scope in (protocol.field(principal ?? none, "scopes").require(List[Str]) ?? [])
+}
+
+pure tools_for(registry: Registry, principal: Map[Any]?) -> List[Map[Any]] {
+  collect {
+    for index, listed in registry.listed_tools {
+      yield listed when offered_to(registry.server.tools[index], principal)
+    }
+  }
+}
+
 proc call_tool(registry: Registry, request: protocol.Frame, call: mcp.Call) -> Result[Map[Any]] {
-  guard call.name in registry.tools else {
+  guard call.name in registry.tools and offered_to(registry.tools.get(call.name)?, call.principal) else {
     return Ok(protocol.failure(request.id, protocol.invalid_params, f"Unknown tool: {call.name}"))
   }
 
@@ -518,7 +533,7 @@ proc route(registry: Registry, request: protocol.Frame, to: link.Link, principal
       if let text = server.instructions { body["instructions"] = text }
       return Ok(complete(registry, request.id, cacheable(registry, body)))
     }
-    "tools/list" => return Ok(page(registry, request, "tools", registry.listed_tools))
+    "tools/list" => return Ok(page(registry, request, "tools", tools_for(registry, principal)))
     "resources/list" => return Ok(page(registry, request, "resources", registry.listed_resources))
     "resources/templates/list" => return Ok(page(registry, request, "resourceTemplates", registry.listed_templates))
     "prompts/list" => return Ok(page(registry, request, "prompts", registry.listed_prompts))
