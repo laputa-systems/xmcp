@@ -31,7 +31,7 @@ test test_a_front_gets_only_requests_the_server_accepts { |ctx|
 
 test test_a_broken_front_answers_500_and_keeps_serving { |ctx|
   let address = support.start(ctx.xsh_bin, "fronted", [])?.address
-  for path in ["/split", "/fails", "/crashes", "/crashes", "/crashes"] {
+  for path in ["/split", "/framed", "/fails", "/crashes", "/crashes", "/crashes"] {
     let refused = ask(address, "GET", path, b"")?
     assert refused.status == 500 and refused.body == ""
   }

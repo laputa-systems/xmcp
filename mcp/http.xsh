@@ -21,6 +21,7 @@ use time
 const head_limit = 5s
 const arrival_limit = 60s
 const singular = ["host", "content-length", "content-type", "authorization", "origin"]
+const framing = ["content-length", "transfer-encoding", "connection"]
 const send_timeout = 30s
 const max_sessions = 1024
 const idle_session = 10m
@@ -63,8 +64,8 @@ export type Request = {method: Str, target: Str, headers: Map[Str], body: Bytes}
 ## One HTTP reply. The server adds the length and closes the connection.
 export type Response = {status: Int, headers: Map[Str], body: Bytes}
 
-## Answers requests that are not for the MCP endpoint, or returns null to leave
-## one to it. Requests arrive here before the gate, so a front judges its own
+## Answers a request itself, or returns null to leave it to the MCP endpoint and
+## its gate. Every accepted request comes here first, so a front judges its own
 ## callers.
 export type Front = proc(request: Request) [fs, net, process, env, time, error, io] -> Result[Response?, Error]
 
@@ -443,6 +444,7 @@ proc route(settings: Settings, channel: link.Channel, exchange: Exchange) -> Res
 
 pure unsendable(headers: Map[Str]) -> Str? {
   for {key, value} in headers {
+    return key when key.lower() in framing
     return key unless rx"^[A-Za-z0-9-]+$".matches(key) and rx"^[\x20-\x7e]*$".matches(value)
   }
 

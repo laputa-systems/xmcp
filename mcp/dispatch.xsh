@@ -289,7 +289,7 @@ pure offered_to(tool: mcp.Tool, principal: Map[Any]?) -> Bool {
 pure tools_for(registry: Registry, principal: Map[Any]?) -> List[Map[Any]] {
   collect {
     for index, listed in registry.listed_tools {
-      if offered_to(registry.server.tools[index], principal) { yield listed }
+      yield listed when offered_to(registry.server.tools[index], principal)
     }
   }
 }

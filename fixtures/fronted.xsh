@@ -24,6 +24,7 @@ proc front(request: http.Request) -> Result[http.Response?, Error] {
     "/echo" => Ok(reply(200, request.body, headers: {"X-Host": request.headers.get("host")?}))
     "/gone" => Ok(reply(304, b"never sent"))
     "/split" => Ok(reply(200, b"", headers: {"X-A": "a\r\nX-B: b"}))
+    "/framed" => Ok(reply(200, b"", headers: {"Content-Length": "5"}))
     "/fails" => Err(error.failure("secret detail"))
     "/crashes" => Ok(reply(200, bytes.from_text(parts[request.body.len() + 1])))
     else => Ok(null)
