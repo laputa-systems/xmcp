@@ -51,6 +51,30 @@ test test_a_call_reaches_the_tool_it_names {
   assert refused.get("code")? == protocol.invalid_params
 }
 
+type Caller = {principal: Map[Any]?, names: List[Str]}
+
+test test_a_scoped_tool_exists_only_for_who_holds_the_scope {
+  let tools = [mcp.tool("read", "", nothing), mcp.tool("write", "", nothing, scope: "w"), mcp.tool("seen", "", nothing)]
+  let registry = dispatch.prepare(mcp.server("t", "1", tools:), random.secure_bytes(32)?)?
+  let holder: Map[Any] = {subject: "ada", scopes: ["r", "w"]}
+  let other: Map[Any] = {subject: "eve", scopes: ["r"]}
+  let unnamed: Map[Any] = {subject: "eve"}
+  let callers: List[Caller] = [
+    {principal: holder, names: ["read", "write", "seen"]},
+    {principal: other, names: ["read", "seen"]},
+    {principal: unnamed, names: ["read", "seen"]},
+    {principal: null, names: ["read", "seen"]},
+  ]
+  for {principal, names} in callers {
+    let listing = protocol.Frame(kind: protocol.Asked, id: 1, method: "tools/list", params: {})
+    let page = protocol.object(dispatch.answer(registry, listing, link.Detached, principal:)?, "result")
+    let listed = [tool.get("name")?.require(Str)? for tool in page.get("tools")?.require(List[Map[Any]])?]
+    assert listed == names
+    let calling = protocol.Frame(kind: protocol.Asked, id: 1, method: "tools/call", params: {name: "write"})
+    assert "result" in dispatch.answer(registry, calling, link.Detached, principal:)? == "write" in names
+  }
+}
+
 test test_a_name_is_registered_once {
   assert dispatch.prepare(numbered(["a", "a"]), random.secure_bytes(32)?) is Err(_)
 }

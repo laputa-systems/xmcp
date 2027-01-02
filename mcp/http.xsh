@@ -38,6 +38,7 @@ const reasons: Map[Str] = {
   "413": "Content Too Large",
   "415": "Unsupported Media Type",
   "431": "Request Header Fields Too Large",
+  "500": "Internal Server Error",
   "503": "Service Unavailable",
 }
 const metadata_path = "/.well-known/oauth-protected-resource"
@@ -54,6 +55,18 @@ export error Denial = Unknown | NeedsScope(scope: Str)
 ## still valid. The result reaches handlers as `call.principal`. Its `subject`
 ## names the caller the same way for every token, and no one else.
 export type Verifier = proc(claim: Claim) [fs, net, process, env, time, error, io] -> Result[Map[Any], Error]
+
+## One HTTP request as it arrived, whole. Header names are in lower case. All
+## of it came from the peer and is untrusted.
+export type Request = {method: Str, target: Str, headers: Map[Str], body: Bytes}
+
+## One HTTP reply. The server adds the length and closes the connection.
+export type Response = {status: Int, headers: Map[Str], body: Bytes}
+
+## Answers requests that are not for the MCP endpoint, or returns null to leave
+## one to it. Requests arrive here before the gate, so a front judges its own
+## callers.
+export type Front = proc(request: Request) [fs, net, process, env, time, error, io] -> Result[Response?, Error]
 
 ## Protects a server as an OAuth resource. Build it with `protect`.
 export type Gate = {resource: Str, issuers: List[Str], scopes: List[Str], verify: Verifier}
@@ -72,6 +85,7 @@ type Settings = {
   max_body: Int,
   streams: Int,
   gate: Gate?,
+  front: Front?,
 }
 
 type Exchange = {
@@ -94,6 +108,15 @@ proc respond(connection: TcpConnection, code: Int, body: Str, extra: Map[Str]) {
 
 proc respond_json(connection: TcpConnection, code: Int, reply: Map[Any], extra: Map[Str]) {
   respond(connection, code, json.encode(reply)?, extra)
+}
+
+proc send_reply(connection: TcpConnection, method: Str, reply: Response) {
+  var head = f"HTTP/1.1 {reply.status} {reasons.get(f"{reply.status}") ?? ""}\r\nConnection: close\r\n"
+  let bodiless = reply.status in [204, 304]
+  if ! bodiless { head += f"Content-Length: {reply.body.len()}\r\n" }
+  for {key, value} in reply.headers { head += f"{key}: {value}\r\n" }
+  let body = if bodiless or method == "HEAD" { b"" } else { reply.body }
+  connection.send(bytes.concat([bytes.from_text(f"{head}\r\n"), body]), timeout: send_timeout)
 }
 
 pure rejection(code: Int, reason: Str) -> Error {
@@ -418,12 +441,41 @@ proc route(settings: Settings, channel: link.Channel, exchange: Exchange) -> Res
   }
 }
 
+pure unsendable(headers: Map[Str]) -> Str? {
+  for {key, value} in headers {
+    return key unless rx"^[A-Za-z0-9-]+$".matches(key) and rx"^[\x20-\x7e]*$".matches(value)
+  }
+
+  null
+}
+
+proc ask_front(front: Front, exchange: Exchange) -> Result[Response?] {
+  let request = Request(method: exchange.method, target: exchange.target, headers: exchange.headers, body: exchange.body)
+  let answered = [request] |> par-map(jobs: 1, settle: true) { |sent| front(sent)? }
+  let reply = answered[0]?
+  if reply != null {
+    let broken = unsendable(reply.headers)
+    return Err(error.failure(f"the front returned an invalid header {broken}")) when broken != null
+  }
+
+  Ok(reply)
+}
+
 proc serve_connection(settings: Settings, connection: TcpConnection, marker: Path) {
   let exchange = receive(connection, settings.max_body) ?? { |problem|
     if let Err(Reject.Status {code: code}) = Err(problem) { respond(connection, code, "", {}) }
     return Err(problem)
   }
   return respond(connection, 403, "", {}) unless trusted(settings, exchange)
+  let front = settings.front
+  if front != null {
+    let reply = ask_front(front, exchange) ?? {
+      eprint --flush f"mcp: {.message}"
+      return respond(connection, 500, "", {})
+    }
+    return send_reply(connection, exchange.method, reply) when reply != null
+  }
+
   let channel = link.Channel(connection:, opened: marker)
   let gate = settings.gate
   return serve_protected(settings, channel, exchange, gate) when gate != null
@@ -449,7 +501,8 @@ proc work(settings: Settings, listener: TcpListener, worker: Int) {
 ## Serve until the listener closes or the process is told to stop. `jobs` bounds
 ## the connections handled at once, and half of them may be open subscriptions.
 ## `hosts` lists the names, without ports, that Host and Origin may carry.
-## Put TLS in front of anything that leaves this machine.
+## Put TLS in front of anything that leaves this machine. `front` lets an
+## application answer its own paths on the same listener.
 export proc serve(
   server: mcp.Server,
   listener: TcpListener,
@@ -458,12 +511,13 @@ export proc serve(
   hosts = loopback,
   max_body = 4194304,
   gate: Gate? = null,
+  front: Front? = null,
 ) -> Result[Unit, Error] {
   let registry = dispatch.prepare(server, random.secure_bytes(32)?)?
   tempdir state {
     (state / "streams").mkdir()
     (state / "sessions").mkdir()
-    let settings = Settings(registry:, state:, path:, hosts:, max_body:, streams: jobs / 2, gate:)
+    let settings = Settings(registry:, state:, path:, hosts:, max_body:, streams: jobs / 2, gate:, front:)
     let first = [worker for worker in range(jobs)]
     let queue = first.to_queue()
     var started = jobs

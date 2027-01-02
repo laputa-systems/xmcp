@@ -41,11 +41,13 @@ export type Tool = {
   input: Map[Any],
   output: Map[Any]?,
   more: Map[Any],
+  scope: Str?,
 }
 
 ## A tool. `input` and `output` are JSON Schemas; arguments that break the
 ## input schema never reach the handler. Here and below, `more` adds descriptor
-## members such as title, annotations, icons or _meta.
+## members such as title, annotations, icons or _meta. A tool with a `scope`
+## exists only for a principal whose `scopes` hold it.
 export pure tool(
   name: Str,
   description: Str,
@@ -53,8 +55,9 @@ export pure tool(
   input: Map[Any] = {type: "object"},
   output: Map[Any]? = null,
   more: Map[Any] = {},
+  scope: Str? = null,
 ) -> Tool {
-  {name, description, handler, input, output, more}
+  {name, description, handler, input, output, more, scope}
 }
 
 ## One resource at a fixed URI. Build it with `resource`.
